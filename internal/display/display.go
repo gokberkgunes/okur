@@ -24,6 +24,7 @@ const (
 	Release
 	Scroll
 	Key
+	Leave // the pointer left the window
 )
 
 // Cursor shapes, drawn by the compositor from the user's cursor theme.

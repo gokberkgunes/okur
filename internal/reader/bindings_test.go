@@ -99,7 +99,9 @@ func TestEveryActionIsHandled(t *testing.T) {
 		}
 		c := config.Default()
 		c.Keys = map[string][]string{action: {"x"}}
-		a := newApp([]pdf.Size{{W: 600, H: 800}, {W: 600, H: 800}}, Store{}, Record{}, c)
+		// m saves at once: the record goes to a temporary directory.
+		store := Store{file: filepath.Join(t.TempDir(), "record.json")}
+		a := newApp([]pdf.Size{{W: 600, H: 800}, {W: 600, H: 800}}, store, Record{}, c)
 		a.ready = true
 		a.l.rebuild(500, 400, 1, 1, 0)
 		func() {

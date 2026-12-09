@@ -25,6 +25,7 @@ type Config struct {
 	Highlights []uint32            // highlight colors, which c cycles through
 	Selection  uint32              // the selection's color
 	Search     uint32              // search matches' color
+	MarkColor  uint32              // a marked line's underline and sign
 	Background uint32              // around the pages
 	Bar, Text  uint32              // the status line and notes, and their text
 	DarkPaper  uint32              // a dark page's paper
@@ -37,6 +38,7 @@ var Actions = []string{
 	"pan_left", "pan_right", "scroll_up", "scroll_down", "screen_up", "screen_down", "half_up", "half_down",
 	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
 	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
+	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "add_bookmark",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "edit_note", "cycle_color",
 }
@@ -46,7 +48,7 @@ var Actions = []string{
 // (make speed).
 func Default() Config {
 	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11",
-		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80,
+		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80, MarkColor: 0xe8664f,
 		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
 			"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
@@ -57,6 +59,8 @@ func Default() Config {
 			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
 			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"Tab", "t"},
+			"mark_save": {"m"}, "mark_load": {"`", "'"},
+			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "add_bookmark": {"M"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
@@ -144,12 +148,12 @@ func Load(path string) (Config, error) {
 			if len(c.Highlights) == 0 {
 				return c, bad(k)
 			}
-		case "selection_color", "search_color", "background", "statusbar_background", "statusbar_text", "dark_background", "dark_text":
+		case "selection_color", "search_color", "mark_color", "background", "statusbar_background", "statusbar_text", "dark_background", "dark_text":
 			color, ok := hex(v)
 			if !ok {
 				return c, bad(k)
 			}
-			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "background": &c.Background,
+			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "mark_color": &c.MarkColor, "background": &c.Background,
 				"statusbar_background": &c.Bar, "statusbar_text": &c.Text, "dark_background": &c.DarkPaper, "dark_text": &c.DarkInk}[k] = color
 		case "font":
 			if v == "" {

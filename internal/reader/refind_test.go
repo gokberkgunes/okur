@@ -79,7 +79,7 @@ func TestRefindHighlights(t *testing.T) {
 	if m := got["e"]; m.Moved || m.Page != 0 {
 		t.Errorf("e: %+v", m)
 	}
-	if a.msg != "Highlights not found in this version: 1 of 4" {
+	if a.msg != "Not found in this version: 1 of 4 highlights" {
 		t.Errorf("message %q", a.msg)
 	}
 	// Saved: the next window sees them placed.
@@ -108,5 +108,26 @@ func TestRefindWaits(t *testing.T) {
 	a.draw(c, 1)
 	if !a.refound || a.record.Highlights[0].Moved {
 		t.Fatalf("not placed: %+v", a.record.Highlights)
+	}
+}
+
+// Marks in a new version are found by their line's text, as highlights are.
+func TestRefindMarks(t *testing.T) {
+	a := refindApp(t, nil, []string{"one"}, []string{"intro", "the marked line"})
+	old := pdf.Quad{UL: pdf.Point{X: 10, Y: 20}, UR: pdf.Point{X: 50, Y: 20}, LL: pdf.Point{X: 10, Y: 30}, LR: pdf.Point{X: 50, Y: 30}}
+	r, err := a.store.Save(Place{}, func(r *Record) {
+		r.Bookmarks = []Bookmark{{Key: "a", Page: 0, Y: 20, Line: old, Text: "the marked line", Moved: true}, {Key: "b", Text: "gone", Moved: true}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.record = r
+	a.draw(canvas{make([]uint32, 600*400), 600, 400}, 1)
+	b := a.record.Bookmarks[0]
+	if b.Moved || b.Page != 1 || b.Y != 32 || b.Key != "a" || !a.record.Bookmarks[1].Moved {
+		t.Fatalf("marks %+v", a.record.Bookmarks)
+	}
+	if a.msg != "Not found in this version: 1 of 2 marks" {
+		t.Fatalf("message %q", a.msg)
 	}
 }

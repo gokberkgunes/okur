@@ -34,11 +34,31 @@ type Mark struct {
 	Quads []pdf.Quad
 	Moved bool `json:",omitempty"`
 }
+
+// Bookmark is a marked line: a quickmark has a Key, the character typed
+// after m; a named bookmark has a Name. Line is the line's box in page
+// coordinates, (X, Y) its corner, and Text its text. A mark made where no
+// text was has only its place, the top of the view, at (X, Y). Moved marks
+// came from an earlier version of the PDF and are not found in this one yet.
+type Bookmark struct {
+	Key   string `json:",omitempty"`
+	Name  string `json:",omitempty"`
+	Page  int
+	X, Y  float64
+	Line  pdf.Quad
+	Text  string `json:",omitempty"`
+	Moved bool   `json:",omitempty"`
+}
+
+// marksLine reports whether b marks a line, not only a place.
+func (b Bookmark) marksLine() bool { return b.Line != pdf.Quad{} }
+
 type Record struct {
 	Version    int
 	Path       string
 	Place      Place
 	Highlights []Mark
+	Bookmarks  []Bookmark `json:",omitempty"`
 }
 type Store struct{ file, path string }
 
@@ -109,9 +129,15 @@ func (s Store) inherit() (Record, error) {
 	for i := range old.Highlights {
 		old.Highlights[i].Moved = old.Highlights[i].Text != ""
 	}
+	for i := range old.Bookmarks {
+		old.Bookmarks[i].Moved = old.Bookmarks[i].Text != ""
+	}
 	return s.Save(old.Place, func(r *Record) {
 		if len(r.Highlights) == 0 {
 			r.Highlights = old.Highlights
+		}
+		if len(r.Bookmarks) == 0 {
+			r.Bookmarks = old.Bookmarks
 		}
 	})
 }

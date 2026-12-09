@@ -92,6 +92,80 @@ or
 .B esc
 closes it.
 .TP
+.B m
+marks a line with the first free letter,
+.B a
+to
+.BR z ,
+then
+.B A
+to
+.BR Z :
+the line under the pointer, or, with the pointer off the pages, the
+first whole line in view.
+.B m
+on a marked line removes its mark.
+The line is underlined in
+.BR mark_color ,
+the letter in the margin beside it.
+.TP
+.B \(aq \(ga
+the mark menu: the marks in a box in the middle of the window, as lf
+lists its marks: the letter, the page and the line.
+.B j k
+or the arrows move,
+.B g G
+go to the ends,
+.B enter
+or
+.B l
+jumps there, the line a quarter down the window,
+.B d
+or
+.B delete
+removes the mark,
+.B q
+or
+.B esc
+closes.
+.B \(aq\(aq
+goes back, as in lf.
+.TP
+.B M
+marks the line with a name, as sioyek's bookmarks;
+.B enter
+alone leaves it unnamed.
+Its sign in the margin is
+.BR \(bu .
+.TP
+.B ] [
+the next, the previous mark, as neovim's
+.B :cnext
+and
+.BR :cprev ;
+.B 3]
+goes three on.
+The status line counts them:
+.IR "(2 of 5)" .
+.TP
+.B b
+every mark at the bottom of the window, in the order they come in the
+paper, as neovim's quickfix list: the sign, the page and the line, or the
+name.
+The page above shows the mark under the cursor as it moves.
+.B enter
+or
+.B b
+keeps the place,
+.B esc
+goes back to where the list was opened,
+.B e
+renames,
+.B delete
+or
+.B dh
+removes.
+.TP
 .B / ?
 find forward, backward;
 .B enter
@@ -200,12 +274,13 @@ version's place and highlights.
 okur finds each highlight again by its text: on the page nearest where it
 was, at the match nearest its old place.
 A word broken across lines in one version is found whole in the other.
+Marks are found again by their line's text in the same way.
 This happens a moment after the paper opens, once its text is all read for
 search; the status line then says how many were found, or
-.IR "\%Highlights not found in this version: 2 of 14" .
+.IR "\%Not found in this version: 2 of 14 highlights" .
 .PP
-A highlight whose text is gone is kept, not shown, and sought again each
-time the paper opens.
+A highlight or mark whose text is gone is kept, not shown, and sought
+again each time the paper opens.
 A box on a scanned page has no text to find by: it stays where it was.
 The old version keeps its own record, should it come back.
 .PP
@@ -227,7 +302,7 @@ A bad line stops okur at start:
 A bad edit while okur runs keeps the last good config and shows the error.
 .TP
 .I ~/.local/state/okur/
-where you are in each paper, and its highlights, by the PDF's SHA-256,
+where you are in each paper, its highlights and bookmarks, by the PDF's SHA-256,
 with the path it was read at, for new versions.
 .PP
 Settings:
@@ -279,6 +354,9 @@ Colors are
 .TQ
 .B search_color = #ffcc80
 the selection, and search matches.
+.TP
+.B mark_color = #e8664f
+a marked line's underline and sign.
 .TP
 .B background = #303536
 around the pages.

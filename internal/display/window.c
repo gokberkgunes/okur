@@ -207,6 +207,7 @@ static void enter(void *d, struct wl_pointer *p, uint32_t serial,
   w->entered = serial;
   w->mx = wl_fixed_to_double(x);
   w->my = wl_fixed_to_double(y);
+  input(2, 0, px(w, w->mx), px(w, w->my), mods(w), 0);
   // The compositor draws the cursor from the user's theme where it can.
   if (w->shape_device) {
     wp_cursor_shape_device_v1_set_shape(w->shape_device, serial,
@@ -231,6 +232,7 @@ static void enter(void *d, struct wl_pointer *p, uint32_t serial,
 static void leave(void *d, struct wl_pointer *p, uint32_t serial,
                   struct wl_surface *s) {
   ((window *)d)->entered = 0;
+  input(7, 0, 0, 0, 0, 0);
 }
 static void motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
                    wl_fixed_t y) {

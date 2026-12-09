@@ -139,7 +139,7 @@ func (a *App) normalKey(e display.Event) {
 		}
 		return
 	}
-	if needsMark, prefix := a.keys.prefixes[key]; prefix && (!needsMark || a.selectedID != "") {
+	if needsMark, prefix := a.keys.prefixes[key]; prefix && (!needsMark || a.selectedID != "" || a.panel.kind == bookmarkPanel) {
 		a.prefix = key
 		return
 	}
@@ -221,6 +221,18 @@ func (a *App) normalKey(e display.Event) {
 		a.dark = !a.dark
 	case "toggle_outline":
 		a.openPanel(outlinePanel)
+	case "mark_save":
+		a.quickMark()
+	case "mark_load":
+		a.markMenu = markMenu{open: true}
+	case "toggle_bookmarks":
+		a.openPanel(bookmarkPanel)
+	case "add_bookmark":
+		a.startNaming(nil)
+	case "next_mark":
+		a.nextMark(1, count)
+	case "previous_mark":
+		a.nextMark(-1, count)
 	case "find_forward", "find_backward":
 		a.query = ""
 		a.editing = true

@@ -105,8 +105,9 @@ func box(qs []pdf.Quad) pdf.Quad {
 	return pdf.Quad{UL: pdf.Point{X: x0, Y: y0}, UR: pdf.Point{X: x1, Y: y0}, LL: pdf.Point{X: x0, Y: y1}, LR: pdf.Point{X: x1, Y: y1}}
 }
 
-// refind places the Moved highlights once the index is whole and the glyphs
-// of every page they are found on have come. It runs once a session.
+// refind places the Moved highlights and marks once the index is whole and
+// the glyphs of every page they are found on have come. It runs once a
+// session.
 func (a *App) refind() {
 	if a.refound || a.index.left > 0 || len(a.index.ready) == 0 {
 		return
@@ -116,37 +117,58 @@ func (a *App) refind() {
 		page     int
 	}
 	placed := map[key]Mark{}
-	waiting, moved := false, 0
-	for _, m := range a.record.Highlights {
-		if !m.Moved {
-			continue
-		}
-		moved++
+	marked := map[Bookmark]Bookmark{}
+	waiting, moved, movedMarks := false, 0, 0
+	// find places m anew, if its text is in this version and its new page's
+	// glyphs are here.
+	find := func(m Mark) (Mark, bool) {
 		page := a.refindPage(m)
 		if page < 0 {
-			continue
+			return m, false
 		}
 		t, ok := a.text(page)
 		if !ok {
 			a.request(textTask(page), 1)
 			waiting = true
-			continue
+			return m, false
 		}
-		if c, ok := placeOn(m, page, t.Glyphs); ok {
-			placed[key{m.ID, m.Text, m.Page}] = c
+		return placeOn(m, page, t.Glyphs)
+	}
+	for _, m := range a.record.Highlights {
+		if m.Moved {
+			moved++
+			if c, ok := find(m); ok {
+				placed[key{m.ID, m.Text, m.Page}] = c
+			}
+		}
+	}
+	for _, b := range a.record.Bookmarks {
+		if b.Moved {
+			movedMarks++
+			if c, ok := find(Mark{Page: b.Page, Text: b.Text, Quads: []pdf.Quad{b.Line}}); ok {
+				q := box(c.Quads)
+				n := b
+				n.Page, n.X, n.Y, n.Line, n.Moved = c.Page, float64(q.UL.X), float64(q.UL.Y), q, false
+				marked[b] = n
+			}
 		}
 	}
 	if waiting {
 		return
 	}
 	a.refound = true
-	if moved == 0 {
+	if moved+movedMarks == 0 {
 		return
 	}
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
 		for i, m := range r.Highlights {
 			if c, ok := placed[key{m.ID, m.Text, m.Page}]; ok && m.Moved {
 				r.Highlights[i] = c
+			}
+		}
+		for i, b := range r.Bookmarks {
+			if n, ok := marked[b]; ok {
+				r.Bookmarks[i] = n
 			}
 		}
 	})
@@ -156,10 +178,21 @@ func (a *App) refind() {
 	}
 	a.record = r
 	a.dirty = true
-	switch lost := moved - len(placed); {
-	case lost == 0:
-		a.msg = fmt.Sprintf("Highlights found in this version: %d", moved)
-	default:
-		a.msg = fmt.Sprintf("Highlights not found in this version: %d of %d", lost, moved)
+	var lost, found []string
+	for _, c := range []struct {
+		placed, moved int
+		what          string
+	}{{len(placed), moved, "highlights"}, {len(marked), movedMarks, "marks"}} {
+		if c.moved > c.placed {
+			lost = append(lost, fmt.Sprintf("%d of %d %s", c.moved-c.placed, c.moved, c.what))
+		}
+		if c.moved > 0 {
+			found = append(found, fmt.Sprintf("%d %s", c.moved, c.what))
+		}
+	}
+	if len(lost) > 0 {
+		a.msg = "Not found in this version: " + strings.Join(lost, ", ")
+	} else {
+		a.msg = "Found in this version: " + strings.Join(found, ", ")
 	}
 }

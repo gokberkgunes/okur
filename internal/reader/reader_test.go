@@ -87,7 +87,9 @@ func TestNewVersionInheritsRecord(t *testing.T) {
 	}
 	s, _ := open("version one")
 	marks := []Mark{{ID: "a", Page: 1, Text: "vege-\ntated"}, {ID: "b", Page: 2}}
-	if _, err := s.Save(Place{Page: 3}, func(r *Record) { r.Highlights = marks }); err != nil {
+	if _, err := s.Save(Place{Page: 3}, func(r *Record) {
+		r.Highlights, r.Bookmarks = marks, []Bookmark{{Key: "a", Page: 2}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	old := s.file
@@ -97,7 +99,7 @@ func TestNewVersionInheritsRecord(t *testing.T) {
 	// A highlight without text, a box on a scanned page, has nothing to be
 	// found by: it stays where it was.
 	s, r := open("version two")
-	if s.file == old || r.Place.Page != 3 || len(r.Highlights) != 2 || !r.Highlights[0].Moved || r.Highlights[1].Moved {
+	if s.file == old || r.Place.Page != 3 || len(r.Highlights) != 2 || !r.Highlights[0].Moved || r.Highlights[1].Moved || len(r.Bookmarks) != 1 {
 		t.Fatalf("inherited %+v", r)
 	}
 	if _, err := os.Stat(old); err != nil {
