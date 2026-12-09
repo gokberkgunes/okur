@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include "window.h"
+#include "cursor-shape-v1.h"
+#include "primary-selection-unstable-v1.h"
+#include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
 #include <errno.h>
 #include <linux/input-event-codes.h>
@@ -8,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -36,14 +40,30 @@ struct window {
   struct wl_data_device_manager *manager;
   struct wl_data_device *device;
   struct wl_data_source *source;
-  char *copy;
-  uint32_t serial;
-  int width, height, scale, configured, closed, fullscreen;
+  struct zwp_primary_selection_device_manager_v1 *primary_manager;
+  struct zwp_primary_selection_device_v1 *primary_device;
+  struct zwp_primary_selection_source_v1 *primary_source;
+  struct wp_cursor_shape_manager_v1 *shapes;
+  struct wp_cursor_shape_device_v1 *shape_device;
+  struct zxdg_decoration_manager_v1 *decorations;
+  struct zxdg_toplevel_decoration_v1 *decoration;
+  char *copy, *primary;
+  uint32_t serial, entered;
+  int width, height, scale, configured, closed, fullscreen, shape;
+  // Keys repeat on the client: rate per second after delay ms.
+  int rate, delay, repeating;
+  uint32_t repeat_code;
+  long long repeat_at;
   double mx, my;
   buffer buffers[2], arrow, *back;
 };
 static char error[180];
 const char *window_error(void) { return error; }
+static long long now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
 static void release(void *d, struct wl_buffer *b) { ((buffer *)d)->busy = 0; }
 static const struct wl_buffer_listener buffer_events = {.release = release};
 static void discard(buffer *b) {
@@ -91,7 +111,7 @@ static void configured(void *d, struct xdg_surface *s, uint32_t serial) {
   window *w = d;
   xdg_surface_ack_configure(s, serial);
   w->configured = 1;
-  input(1, 0, 0, 0, 0);
+  input(1, 0, 0, 0, 0, 0);
 }
 static const struct xdg_surface_listener xdg_events = {.configure = configured};
 static void sized(void *d, struct xdg_toplevel *t, int32_t x, int32_t y,
@@ -111,18 +131,27 @@ static void sized(void *d, struct xdg_toplevel *t, int32_t x, int32_t y,
 static void closed(void *d, struct xdg_toplevel *t) {
   ((window *)d)->closed = 1;
 }
-static const struct xdg_toplevel_listener top_events = {.configure = sized,
-                                                        .close = closed};
+static void bounds(void *d, struct xdg_toplevel *t, int32_t x, int32_t y) {}
+static void capabilities(void *d, struct xdg_toplevel *t, struct wl_array *a) {}
+static const struct xdg_toplevel_listener top_events = {
+    .configure = sized,
+    .close = closed,
+    .configure_bounds = bounds,
+    .wm_capabilities = capabilities};
 static void ping(void *d, struct xdg_wm_base *s, uint32_t n) {
   xdg_wm_base_pong(s, n);
 }
 static const struct xdg_wm_base_listener wm_events = {.ping = ping};
+static void decorated(void *d, struct zxdg_toplevel_decoration_v1 *t,
+                      uint32_t mode) {}
+static const struct zxdg_toplevel_decoration_v1_listener decoration_events = {
+    .configure = decorated};
 static void enter_surface(void *d, struct wl_surface *s, struct wl_output *o) {}
 static void preferred_scale(void *d, struct wl_surface *s, int32_t scale) {
   window *w = d;
   if (scale >= 1 && scale <= 8) {
     w->scale = scale;
-    input(1, 0, 0, 0, 0);
+    input(1, 0, 0, 0, 0, 0);
   }
 }
 static void transform(void *d, struct wl_surface *s, uint32_t t) {}
@@ -144,11 +173,22 @@ static int mods(window *w) {
          ((xkb_state_mod_name_is_active(w->keys, XKB_MOD_NAME_LOGO,
                                        XKB_STATE_MODS_EFFECTIVE) > 0) << 3);
 }
+static const uint32_t shapes[] = {WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+                                  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+                                  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+                                  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR};
 static void enter(void *d, struct wl_pointer *p, uint32_t serial,
                   struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
   window *w = d;
+  w->entered = serial;
   w->mx = wl_fixed_to_double(x);
   w->my = wl_fixed_to_double(y);
+  // The compositor draws the cursor from the user's theme where it can.
+  if (w->shape_device) {
+    wp_cursor_shape_device_v1_set_shape(w->shape_device, serial,
+                                        shapes[w->shape]);
+    return;
+  }
   if (!w->cursor) {
     w->cursor = wl_compositor_create_surface(w->compositor);
     if (allocate(w, &w->arrow, 16, 20, WL_SHM_FORMAT_ARGB8888) == 0) {
@@ -165,33 +205,55 @@ static void enter(void *d, struct wl_pointer *p, uint32_t serial,
   wl_pointer_set_cursor(p, serial, w->cursor, 0, 0);
 }
 static void leave(void *d, struct wl_pointer *p, uint32_t serial,
-                  struct wl_surface *s) {}
+                  struct wl_surface *s) {
+  ((window *)d)->entered = 0;
+}
 static void motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
                    wl_fixed_t y) {
   window *w = d;
   w->mx = wl_fixed_to_double(x);
   w->my = wl_fixed_to_double(y);
-  input(2, 0, w->mx * w->scale, w->my * w->scale, mods(w));
+  input(2, 0, w->mx * w->scale, w->my * w->scale, mods(w), 0);
 }
 static void button(void *d, struct wl_pointer *p, uint32_t serial,
                    uint32_t time, uint32_t key, uint32_t state) {
   window *w = d;
   w->serial = serial;
-  input(state ? 3 : 4, key, w->mx * w->scale, w->my * w->scale, mods(w));
+  input(state ? 3 : 4, key, w->mx * w->scale, w->my * w->scale, mods(w), 0);
 }
 static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t dir,
                  wl_fixed_t value) {
   window *w = d;
-  input(5, dir, wl_fixed_to_double(value) * w->scale, 0, mods(w));
+  input(5, dir, wl_fixed_to_double(value) * w->scale, 0, mods(w), 0);
 }
-static const struct wl_pointer_listener pointer_events = {.enter = enter,
-                                                          .leave = leave,
-                                                          .motion = motion,
-                                                          .button = button,
-                                                          .axis = axis};
+// Scrolling uses the axis events alone, in surface units, for wheels and
+// touchpads alike; the rest of a frame adds nothing okur needs.
+static void pointer_frame(void *d, struct wl_pointer *p) {}
+static void axis_source(void *d, struct wl_pointer *p, uint32_t source) {}
+static void axis_stop(void *d, struct wl_pointer *p, uint32_t time,
+                      uint32_t axis) {}
+static void axis_steps(void *d, struct wl_pointer *p, uint32_t axis,
+                       int32_t steps) {}
+static void axis_direction(void *d, struct wl_pointer *p, uint32_t axis,
+                           uint32_t direction) {}
+static void warp(void *d, struct wl_pointer *p, wl_fixed_t x, wl_fixed_t y) {}
+static const struct wl_pointer_listener pointer_events = {
+    .enter = enter,
+    .leave = leave,
+    .motion = motion,
+    .button = button,
+    .axis = axis,
+    .frame = pointer_frame,
+    .axis_source = axis_source,
+    .axis_stop = axis_stop,
+    .axis_discrete = axis_steps,
+    .axis_value120 = axis_steps,
+    .axis_relative_direction = axis_direction,
+    .warp = warp};
 static void keymap(void *d, struct wl_keyboard *k, uint32_t format, int fd,
                    uint32_t n) {
   window *w = d;
+  w->repeating = 0;
   if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && n > 1 && n < 16 << 20) {
     char *data = mmap(NULL, n, PROT_READ, MAP_PRIVATE, fd, 0);
     if (data != MAP_FAILED) {
@@ -211,14 +273,34 @@ static void keymap(void *d, struct wl_keyboard *k, uint32_t format, int fd,
 static void key_enter(void *d, struct wl_keyboard *k, uint32_t serial,
                       struct wl_surface *s, struct wl_array *a) {}
 static void key_leave(void *d, struct wl_keyboard *k, uint32_t serial,
-                      struct wl_surface *s) {}
+                      struct wl_surface *s) {
+  ((window *)d)->repeating = 0;
+}
+// press reports a key with the character it types, if any: keysyms alone do
+// not give Turkish ğ, ı or ş as Unicode.
+static void press(window *w, uint32_t code) {
+  input(6, xkb_state_key_get_one_sym(w->keys, code + 8), w->mx * w->scale,
+        w->my * w->scale, mods(w), xkb_state_key_get_utf32(w->keys, code + 8));
+}
+// A held key repeats as the compositor's repeat_info says. From version 10
+// the compositor may send the repeats itself, as state 2.
 static void key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time,
                 uint32_t code, uint32_t state) {
   window *w = d;
   w->serial = serial;
-  if (state && w->keys)
-    input(6, xkb_state_key_get_one_sym(w->keys, code + 8), w->mx * w->scale,
-          w->my * w->scale, mods(w));
+  if (!w->keys)
+    return;
+  if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+    if (w->repeating && code == w->repeat_code)
+      w->repeating = 0;
+    return;
+  }
+  press(w, code);
+  if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    w->repeating = w->rate > 0 && xkb_keymap_key_repeats(w->map, code + 8);
+    w->repeat_code = code;
+    w->repeat_at = now_ms() + w->delay;
+  }
 }
 static void modifiers(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep,
                       uint32_t lat, uint32_t lock, uint32_t group) {
@@ -226,20 +308,48 @@ static void modifiers(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep,
   if (w->keys)
     xkb_state_update_mask(w->keys, dep, lat, lock, 0, 0, group);
 }
-static const struct wl_keyboard_listener keyboard_events = {.keymap = keymap,
-                                                            .enter = key_enter,
-                                                            .leave = key_leave,
-                                                            .key = key,
-                                                            .modifiers =
-                                                                modifiers};
+static void repeat_info(void *d, struct wl_keyboard *k, int32_t rate,
+                        int32_t delay) {
+  window *w = d;
+  w->rate = rate > 0 && rate <= 1000 ? rate : 0;
+  w->delay = delay >= 0 && delay <= 10000 ? delay : 600;
+  if (!w->rate)
+    w->repeating = 0;
+}
+static const struct wl_keyboard_listener keyboard_events = {
+    .keymap = keymap,
+    .enter = key_enter,
+    .leave = key_leave,
+    .key = key,
+    .modifiers = modifiers,
+    .repeat_info = repeat_info};
+// Release requests came with version 3 of the seat.
+static void drop_pointer(struct wl_pointer *p) {
+  if (wl_pointer_get_version(p) >= 3)
+    wl_pointer_release(p);
+  else
+    wl_pointer_destroy(p);
+}
+static void drop_keyboard(struct wl_keyboard *k) {
+  if (wl_keyboard_get_version(k) >= 3)
+    wl_keyboard_release(k);
+  else
+    wl_keyboard_destroy(k);
+}
 static void caps(void *d, struct wl_seat *s, uint32_t cap) {
   window *w = d;
   if ((cap & WL_SEAT_CAPABILITY_POINTER) && !w->pointer) {
     w->pointer = wl_seat_get_pointer(s);
     wl_pointer_add_listener(w->pointer, &pointer_events, w);
+    if (w->shapes)
+      w->shape_device =
+          wp_cursor_shape_manager_v1_get_pointer(w->shapes, w->pointer);
   }
   if (!(cap & WL_SEAT_CAPABILITY_POINTER) && w->pointer) {
-    wl_pointer_destroy(w->pointer);
+    if (w->shape_device)
+      wp_cursor_shape_device_v1_destroy(w->shape_device);
+    w->shape_device = NULL;
+    drop_pointer(w->pointer);
     w->pointer = NULL;
   }
   if ((cap & WL_SEAT_CAPABILITY_KEYBOARD) && !w->keyboard) {
@@ -247,11 +357,14 @@ static void caps(void *d, struct wl_seat *s, uint32_t cap) {
     wl_keyboard_add_listener(w->keyboard, &keyboard_events, w);
   }
   if (!(cap & WL_SEAT_CAPABILITY_KEYBOARD) && w->keyboard) {
-    wl_keyboard_destroy(w->keyboard);
+    drop_keyboard(w->keyboard);
     w->keyboard = NULL;
+    w->repeating = 0;
   }
 }
-static const struct wl_seat_listener seat_events = {.capabilities = caps};
+static void seat_name(void *d, struct wl_seat *s, const char *name) {}
+static const struct wl_seat_listener seat_events = {.capabilities = caps,
+                                                    .name = seat_name};
 static void registry(void *d, struct wl_registry *r, uint32_t name,
                      const char *iface, uint32_t v) {
   window *w = d;
@@ -260,25 +373,32 @@ static void registry(void *d, struct wl_registry *r, uint32_t name,
   w->member = wl_registry_bind(r, name, &interface, v < maxver ? v : maxver)
   BIND(compositor, wl_compositor_interface, 6);
   BIND(shm, wl_shm_interface, 1);
-  BIND(shell, xdg_wm_base_interface, 1);
-  BIND(manager, wl_data_device_manager_interface, 1);
+  BIND(shell, xdg_wm_base_interface, 7);
+  BIND(manager, wl_data_device_manager_interface, 3);
+  BIND(primary_manager, zwp_primary_selection_device_manager_v1_interface, 1);
+  BIND(shapes, wp_cursor_shape_manager_v1_interface, 1);
+  BIND(decorations, zxdg_decoration_manager_v1_interface, 1);
+  // Version 10 adds keys the compositor repeats; 11 would add pointer warps.
   if (!w->seat && !strcmp(iface, "wl_seat")) {
-    w->seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+    w->seat = wl_registry_bind(r, name, &wl_seat_interface, v < 10 ? v : 10);
     wl_seat_add_listener(w->seat, &seat_events, w);
   }
 }
 static void removed(void *d, struct wl_registry *r, uint32_t n) {}
 static const struct wl_registry_listener registry_events = {
     .global = registry, .global_remove = removed};
+static int text_mime(const char *mime) {
+  return !strcmp(mime, "text/plain;charset=utf-8") ||
+         !strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING");
+}
+// Transfer through Go on a background goroutine so a stalled receiver cannot
+// freeze input.
+extern void clipboard_send(int fd, char *text);
 static void target(void *d, struct wl_data_source *s, const char *mime) {}
 static void send_copy(void *d, struct wl_data_source *s, const char *mime,
                       int fd) {
   window *w = d;
-  if (w->copy && (!strcmp(mime, "text/plain;charset=utf-8") ||
-                  !strcmp(mime, "text/plain"))) {
-    // Transfer through Go on a background goroutine so a stalled receiver
-    // cannot freeze input.
-    extern void clipboard_send(int fd, char *text);
+  if (w->copy && text_mime(mime)) {
     clipboard_send(fd, w->copy);
     return;
   }
@@ -293,26 +413,83 @@ static void cancel_copy(void *d, struct wl_data_source *s) {
   }
   wl_data_source_destroy(s);
 }
+static void source_void(void *d, struct wl_data_source *s) {}
+static void source_action(void *d, struct wl_data_source *s, uint32_t a) {}
 static const struct wl_data_source_listener source_events = {
-    .target = target, .send = send_copy, .cancelled = cancel_copy};
+    .target = target,
+    .send = send_copy,
+    .cancelled = cancel_copy,
+    .dnd_drop_performed = source_void,
+    .dnd_finished = source_void,
+    .action = source_action};
+static int set_text(char **slot, const char *text) {
+  free(*slot);
+  *slot = strdup(text);
+  return *slot ? 0 : -1;
+}
 int window_copy(window *w, const char *text) {
   if (!w->manager || !w->device || !w->serial)
     return -1;
   if (w->source)
     wl_data_source_destroy(w->source);
-  free(w->copy);
-  w->copy = strdup(text);
-  if (!w->copy)
+  w->source = NULL;
+  if (set_text(&w->copy, text) < 0)
     return -1;
   w->source = wl_data_device_manager_create_data_source(w->manager);
   wl_data_source_add_listener(w->source, &source_events, w);
   wl_data_source_offer(w->source, "text/plain;charset=utf-8");
   wl_data_source_offer(w->source, "text/plain");
+  wl_data_source_offer(w->source, "UTF8_STRING");
   wl_data_device_set_selection(w->device, w->source, w->serial);
   return 0;
 }
+static void send_primary(void *d, struct zwp_primary_selection_source_v1 *s,
+                         const char *mime, int32_t fd) {
+  window *w = d;
+  if (w->primary && text_mime(mime)) {
+    clipboard_send(fd, w->primary);
+    return;
+  }
+  close(fd);
+}
+static void cancel_primary(void *d, struct zwp_primary_selection_source_v1 *s) {
+  window *w = d;
+  if (w->primary_source == s) {
+    w->primary_source = NULL;
+    free(w->primary);
+    w->primary = NULL;
+  }
+  zwp_primary_selection_source_v1_destroy(s);
+}
+static const struct zwp_primary_selection_source_v1_listener primary_events = {
+    .send = send_primary, .cancelled = cancel_primary};
+// window_select offers text as the primary selection, which a middle click
+// pastes elsewhere, as selecting does on X11 and in zathura.
+int window_select(window *w, const char *text) {
+  if (!w->primary_manager || !w->primary_device || !w->serial)
+    return -1;
+  if (w->primary_source)
+    zwp_primary_selection_source_v1_destroy(w->primary_source);
+  w->primary_source = NULL;
+  if (set_text(&w->primary, text) < 0)
+    return -1;
+  w->primary_source =
+      zwp_primary_selection_device_manager_v1_create_source(w->primary_manager);
+  zwp_primary_selection_source_v1_add_listener(w->primary_source,
+                                               &primary_events, w);
+  zwp_primary_selection_source_v1_offer(w->primary_source,
+                                        "text/plain;charset=utf-8");
+  zwp_primary_selection_source_v1_offer(w->primary_source, "text/plain");
+  zwp_primary_selection_source_v1_offer(w->primary_source, "UTF8_STRING");
+  zwp_primary_selection_device_v1_set_selection(w->primary_device,
+                                                w->primary_source, w->serial);
+  return 0;
+}
+// okur never pastes: offers from other clients are dropped.
 static void offer_mime(void *d, struct wl_data_offer *o, const char *m) {}
-static const struct wl_data_offer_listener offer_events = {.offer = offer_mime};
+static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) {}
+static const struct wl_data_offer_listener offer_events = {
+    .offer = offer_mime, .source_actions = offer_action, .action = offer_action};
 static void offer(void *d, struct wl_data_device *dev,
                   struct wl_data_offer *o) {
   wl_data_offer_add_listener(o, &offer_events, NULL);
@@ -338,6 +515,23 @@ static const struct wl_data_device_listener device_events = {
     .motion = drag_motion,
     .drop = drag_void,
     .selection = selection};
+static void primary_mime(void *d, struct zwp_primary_selection_offer_v1 *o,
+                         const char *m) {}
+static const struct zwp_primary_selection_offer_v1_listener
+    primary_offer_events = {.offer = primary_mime};
+static void primary_offer(void *d, struct zwp_primary_selection_device_v1 *dev,
+                          struct zwp_primary_selection_offer_v1 *o) {
+  zwp_primary_selection_offer_v1_add_listener(o, &primary_offer_events, NULL);
+}
+static void primary_selection(void *d,
+                              struct zwp_primary_selection_device_v1 *dev,
+                              struct zwp_primary_selection_offer_v1 *o) {
+  if (o)
+    zwp_primary_selection_offer_v1_destroy(o);
+}
+static const struct zwp_primary_selection_device_v1_listener
+    primary_device_events = {.data_offer = primary_offer,
+                             .selection = primary_selection};
 window *window_open(char *title) {
   window *w = calloc(1, sizeof(*w));
   if (!w)
@@ -345,6 +539,8 @@ window *window_open(char *title) {
   w->width = 900;
   w->height = 760;
   w->scale = 1;
+  w->rate = 25;
+  w->delay = 600;
   w->display = wl_display_connect(NULL);
   if (!w->display) {
     snprintf(error, sizeof(error), "connect to Wayland: %s", strerror(errno));
@@ -366,6 +562,12 @@ window *window_open(char *title) {
     w->device = wl_data_device_manager_get_data_device(w->manager, w->seat);
     wl_data_device_add_listener(w->device, &device_events, w);
   }
+  if (w->seat && w->primary_manager) {
+    w->primary_device = zwp_primary_selection_device_manager_v1_get_device(
+        w->primary_manager, w->seat);
+    zwp_primary_selection_device_v1_add_listener(w->primary_device,
+                                                 &primary_device_events, w);
+  }
   w->surface = wl_compositor_create_surface(w->compositor);
   wl_surface_add_listener(w->surface, &surface_events, w);
   w->xdg = xdg_wm_base_get_xdg_surface(w->shell, w->surface);
@@ -374,6 +576,16 @@ window *window_open(char *title) {
   xdg_toplevel_add_listener(w->top, &top_events, w);
   xdg_toplevel_set_title(w->top, title);
   xdg_toplevel_set_app_id(w->top, "okur");
+  // Where the compositor draws window borders, it draws okur's.
+  if (w->decorations) {
+    w->decoration =
+        zxdg_decoration_manager_v1_get_toplevel_decoration(w->decorations,
+                                                           w->top);
+    zxdg_toplevel_decoration_v1_add_listener(w->decoration, &decoration_events,
+                                             w);
+    zxdg_toplevel_decoration_v1_set_mode(
+        w->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+  }
   wl_surface_commit(w->surface);
   return w;
 fail:
@@ -389,7 +601,12 @@ int window_poll(window *w, int wake) {
   struct pollfd fds[2] = {
       {wl_display_get_fd(w->display), POLLIN | (flush < 0 ? POLLOUT : 0), 0},
       {wake, POLLIN, 0}};
-  int rc = poll(fds, 2, -1);
+  int timeout = -1;
+  if (w->repeating) {
+    long long left = w->repeat_at - now_ms();
+    timeout = left < 0 ? 0 : left > 10000 ? 10000 : (int)left;
+  }
+  int rc = poll(fds, 2, timeout);
   if (rc < 0)
     return errno == EINTR ? 1 : -1;
   if (fds[1].revents & POLLIN) {
@@ -400,6 +617,14 @@ int window_poll(window *w, int wake) {
     return -1;
   if ((fds[0].revents & POLLIN) && wl_display_dispatch(w->display) < 0)
     return -1;
+  // One repeat per wakeup: a busy frame delays repeats, never piles them up.
+  long long now = now_ms();
+  if (w->repeating && w->keys && now >= w->repeat_at) {
+    press(w, w->repeat_code);
+    w->repeat_at += 1000 / w->rate;
+    if (w->repeat_at <= now)
+      w->repeat_at = now + 1000 / w->rate;
+  }
   return w->closed ? 0 : 1;
 }
 uint32_t *window_pixels(window *w, int *width, int *height, int *scale) {
@@ -434,6 +659,15 @@ void window_toggle_fullscreen(window *w) {
   else
     xdg_toplevel_set_fullscreen(w->top, NULL);
 }
+void window_cursor(window *w, int shape) {
+  if (shape < 0 || shape >= (int)(sizeof(shapes) / sizeof(shapes[0])) ||
+      shape == w->shape)
+    return;
+  w->shape = shape;
+  if (w->shape_device && w->entered)
+    wp_cursor_shape_device_v1_set_shape(w->shape_device, w->entered,
+                                        shapes[shape]);
+}
 void window_present(window *w) {
   buffer *b = w->back;
   b->busy = 1;
@@ -456,18 +690,37 @@ void window_close(window *w) {
   if (w->source)
     wl_data_source_destroy(w->source);
   free(w->copy);
-  if (w->device)
+  if (w->device && wl_data_device_get_version(w->device) >= 2)
+    wl_data_device_release(w->device);
+  else if (w->device)
     wl_data_device_destroy(w->device);
   if (w->manager)
     wl_data_device_manager_destroy(w->manager);
+  if (w->primary_source)
+    zwp_primary_selection_source_v1_destroy(w->primary_source);
+  free(w->primary);
+  if (w->primary_device)
+    zwp_primary_selection_device_v1_destroy(w->primary_device);
+  if (w->primary_manager)
+    zwp_primary_selection_device_manager_v1_destroy(w->primary_manager);
+  if (w->shape_device)
+    wp_cursor_shape_device_v1_destroy(w->shape_device);
+  if (w->shapes)
+    wp_cursor_shape_manager_v1_destroy(w->shapes);
   if (w->pointer)
-    wl_pointer_destroy(w->pointer);
+    drop_pointer(w->pointer);
   if (w->keyboard)
-    wl_keyboard_destroy(w->keyboard);
-  if (w->seat)
+    drop_keyboard(w->keyboard);
+  if (w->seat && wl_seat_get_version(w->seat) >= 5)
+    wl_seat_release(w->seat);
+  else if (w->seat)
     wl_seat_destroy(w->seat);
   if (w->cursor)
     wl_surface_destroy(w->cursor);
+  if (w->decoration)
+    zxdg_toplevel_decoration_v1_destroy(w->decoration);
+  if (w->decorations)
+    zxdg_decoration_manager_v1_destroy(w->decorations);
   if (w->top)
     xdg_toplevel_destroy(w->top);
   if (w->xdg)

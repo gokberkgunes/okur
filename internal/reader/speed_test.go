@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"okur/internal/config"
-	"okur/internal/display"
 	"okur/internal/pdf"
 	"os"
 	"path/filepath"
@@ -143,7 +142,7 @@ func (r *speedRun) idle(d time.Duration) {
 }
 func (r *speedRun) press(keys string) {
 	for _, k := range keys {
-		r.a.handle(display.Event{Kind: display.Key, Key: int(k)})
+		r.a.handle(typed(int(k), 0))
 	}
 }
 func (r *speedRun) whole() bool { return r.a.waiting == 0 && r.a.partial == 0 }

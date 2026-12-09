@@ -4,7 +4,7 @@ A software-rendered PDF reader for Linux and native Wayland. MuPDF runs in a sep
 
 ## Build and run
 
-Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, and libxkbcommon. The xdg-shell bindings are checked in. Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
+Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, and libxkbcommon. The Wayland protocol bindings are generated from wayland-protocols and checked in (`go generate ./internal/display` makes them again). Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
 
 ```sh
 make

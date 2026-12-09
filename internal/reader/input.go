@@ -218,12 +218,8 @@ func (a *App) key(e display.Event) {
 				*field = string(r[:len(r)-1])
 			}
 		default:
-			r := rune(k)
-			if k>>24 == 1 {
-				r = rune(k & 0xffffff)
-			}
-			if (k < 256 || k>>24 == 1) && unicode.IsPrint(r) && len(*field) < 1024 {
-				*field += string(r)
+			if e.Text != 0 && unicode.IsPrint(e.Text) && len(*field) < 1024 {
+				*field += string(e.Text)
 			}
 		}
 		return

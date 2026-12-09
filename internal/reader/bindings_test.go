@@ -16,7 +16,7 @@ func TestDefaultReadingBindings(t *testing.T) {
 	a.useConfig(config.Default())
 	a.l.sizes = []pdf.Size{{W: 1000, H: 1000}, {W: 1000, H: 700}, {W: 1000, H: 900}, {W: 1000, H: 700}}
 	a.l.rebuild(500, 400, 1, 1, 0)
-	key := func(k, mods int) { a.key(display.Event{Key: k, Mods: mods}) }
+	key := func(k, mods int) { a.key(typed(k, mods)) }
 	key(' ', 0)
 	if a.l.scroll != 200 {
 		t.Fatal("Space should move half a screen", a.l.scroll)
@@ -155,4 +155,14 @@ func TestConfigReload(t *testing.T) {
 	if a.msg != "bad config line 2: Ctl+o" || a.keys.actions["o"] != "scroll_down" {
 		t.Fatalf("bad edit: message %q, o does %q", a.msg, a.keys.actions["o"])
 	}
+}
+
+// typed is the event for a key as the window sends it: a printable key
+// carries its character.
+func typed(k, mods int) display.Event {
+	e := display.Event{Kind: display.Key, Key: k, Mods: mods}
+	if k >= ' ' && k < 0x7f && mods&1 == 0 {
+		e.Text = rune(k)
+	}
+	return e
 }

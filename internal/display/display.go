@@ -1,5 +1,8 @@
 package display
 
+// The protocol code is generated from wayland-protocols and checked in.
+//go:generate sh -c "P=$(pkg-config --variable=pkgdatadir wayland-protocols); for x in stable/xdg-shell/xdg-shell staging/cursor-shape/cursor-shape-v1 unstable/primary-selection/primary-selection-unstable-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1; do n=${x##*/}; wayland-scanner client-header $P/$x.xml $n.h && wayland-scanner private-code $P/$x.xml $n.c || exit; done; wayland-scanner private-code $P/stable/tablet/tablet-v2.xml tablet-v2.c"
+
 /*
 #cgo pkg-config: wayland-client xkbcommon
 #include <stdlib.h>
@@ -22,16 +25,27 @@ const (
 	Scroll
 	Key
 )
+
+// Cursor shapes, drawn by the compositor from the user's cursor theme.
+const (
+	Arrow = iota
+	Hand
+	Beam
+	Cross
+)
 const (
 	LeftButton   = 0x110
 	RightButton  = 0x111
 	MiddleButton = 0x112
 )
 
+// Event is input in the window. Key is a keysym or a mouse button; Text is
+// the character a key types, or 0. Mods: 1 Ctrl, 2 Shift, 4 Alt, 8 Logo.
 type Event struct {
 	Kind, Key int
 	X, Y      float64
 	Mods      int
+	Text      rune
 }
 type Window struct {
 	native *C.window
@@ -41,9 +55,9 @@ type Window struct {
 
 var active *Window // Wayland dispatch and callbacks run on the UI thread.
 //export input
-func input(k, key C.int, x, y C.double, m C.int) {
+func input(k, key C.int, x, y C.double, m C.int, text C.uint32_t) {
 	if active != nil {
-		active.events = append(active.events, Event{int(k), int(key), float64(x), float64(y), int(m)})
+		active.events = append(active.events, Event{int(k), int(key), float64(x), float64(y), int(m), rune(text)})
 	}
 }
 
@@ -94,6 +108,7 @@ func (w *Window) Poll() ([]Event, bool, error) {
 	}
 	return events, rc != 0, nil
 }
+
 func (w *Window) Pixels() ([]uint32, int, int, int) {
 	var x, y, s C.int
 	p := C.window_pixels(w.native, &x, &y, &s)
@@ -108,5 +123,15 @@ func (w *Window) Copy(text string) bool {
 	defer C.free(unsafe.Pointer(s))
 	return C.window_copy(w.native, s) == 0
 }
+
+// Select offers text as the primary selection, which a middle click pastes.
+func (w *Window) Select(text string) bool {
+	s := C.CString(text)
+	defer C.free(unsafe.Pointer(s))
+	return C.window_select(w.native, s) == 0
+}
+
+// Cursor sets the pointer's shape: Arrow, Hand, Beam or Cross.
+func (w *Window) Cursor(shape int) { C.window_cursor(w.native, C.int(shape)) }
 
 func (w *Window) ToggleFullscreen() { C.window_toggle_fullscreen(w.native) }
