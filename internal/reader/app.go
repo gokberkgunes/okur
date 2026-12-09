@@ -14,15 +14,17 @@ import (
 )
 
 type task struct {
-	tile  pdf.Tile
-	text  bool
-	index bool // glyphs for the search index, not kept in the cache
+	tile    pdf.Tile
+	text    bool
+	index   bool // glyphs for the search index, not kept in the cache
+	outline bool // the document's outline, asked for once
 }
 type result struct {
-	task   task
-	pixels []uint32 // 0xffRRGGBB
-	text   pdf.Text
-	err    error
+	task    task
+	pixels  []uint32 // 0xffRRGGBB
+	text    pdf.Text
+	outline []pdf.Entry
+	err     error
 }
 type cached struct {
 	result result
@@ -101,6 +103,9 @@ type App struct {
 	hover                       *pdf.Link // the link under the pointer
 	dark                        bool      // dark pages
 	refound                     bool      // highlights from an earlier version were sought
+	panel                       panel
+	outline                     []pdf.Entry
+	outlined                    bool // the outline has come
 	open                        func(uri string) error
 	history, future             []Place
 	prefix                      string
@@ -181,6 +186,11 @@ func (a *App) collect() {
 		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.indexPage(page, r.text.Glyphs) // redraws only for a search
 			continue
+		case r.task.outline && (r.err == nil || errors.As(r.err, &pageErr)):
+			a.outline, a.outlined = r.outline, true
+			if r.err != nil {
+				a.msg = "Outline: " + r.err.Error()
+			}
 		case errors.As(r.err, &pageErr):
 			a.cache.add(r)
 			a.msg = fmt.Sprintf("Page %d: %v", page+1, r.err)
@@ -292,10 +302,15 @@ func (a *App) draw(c canvas, dpi float64) {
 	if a.found.show {
 		a.request(textTask(a.found.page), 0)
 	}
+	if !a.outlined && a.panel.kind == outlinePanel {
+		a.request(outlineTask, 0)
+	}
 	body := canvas{c.pix[:c.w*h], c.w, h}
 	a.paintPages(body, &a.l, 0)
 	a.paintNote(body, ui)
-	if a.preview != nil {
+	if a.panel.kind != noPanel {
+		a.paintPanel(body, ui)
+	} else if a.preview != nil {
 		start := h / 2
 		ph := h - start - 18*ui
 		if ph > 0 {
@@ -347,6 +362,9 @@ func (a *App) draw(c canvas, dpi float64) {
 		if i >= 0 && i < len(a.l.sizes) {
 			a.request(textTask(i), 4)
 		}
+	}
+	if !a.outlined {
+		a.request(outlineTask, 4)
 	}
 	a.planIndex(first)
 	a.refind()

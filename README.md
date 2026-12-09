@@ -25,6 +25,7 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Jump | `gg` or Home for the start, `G` or End for the last page. A number followed by `gg`, `G`, or Enter jumps to that page. |
 | Jump history | Backspace, Ctrl+o, or Ctrl+Left goes back. Shift+Backspace, Ctrl+i, or Ctrl+Right goes forward. |
 | Zoom and rotate | `=` or `+` zooms in, `-` zooms out. `s` fits width, `a` fits the current page, and `R` rotates clockwise. A number followed by Backspace or Ctrl+z sets a zoom percentage. Ctrl+wheel zooms around the pointer. |
+| Outline | Tab or `t` shows the outline over the whole window, as Zathura's index, with the section in view selected. `j/k` move, `d/u` a screen, `gg`/`G` to the ends; Enter or a click jumps there; Tab or Escape closes it. |
 | Find text | `/` searches forward and `?` searches backward. Enter submits. `n/N` move forward/backward through matches. A query with a capital letter matches case. All matches are highlighted and counted. Escape clears them. |
 | Select and copy | Drag across text or double-click a word. Right-drag, or drag with Ctrl or Shift, selects a box and the text in it, as old Zathura did. What you select is also the primary selection, for a middle click elsewhere. Ctrl+c copies. |
 | Highlight | `H`, middle-click, or right-click saves the selection. A highlight with a note has a small square at its start; point at it to read the note. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |

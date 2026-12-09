@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -52,6 +53,22 @@ type wireLink struct {
 type Text struct {
 	Glyphs []Glyph
 	Links  []Link
+}
+
+// Entry is an outline entry: a section at Level (0 for the top) that starts
+// on Page at (X, Y). Page is -1 for an entry that leads nowhere in the
+// document.
+type Entry struct {
+	Level, Page int
+	X, Y        float32
+	Title       string
+}
+
+// wireEntry is an Entry as the worker sends it: Title is its length.
+type wireEntry struct {
+	Level, Page int32
+	X, Y        float32
+	Title       int32
 }
 
 // Tiles are full-width strips. Each tile replays the page's whole drawing, so
@@ -238,6 +255,8 @@ func Worker() error {
 			}
 		case 2, 3:
 			err = writeText(out, int(q.Page), q.Op == 3)
+		case 5:
+			err = writeOutline(out)
 		default:
 			return errors.New("unknown worker request")
 		}
@@ -267,6 +286,34 @@ func writeText(out io.Writer, page int, search bool) error {
 		ptr  unsafe.Pointer
 		size int
 	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}} {
+		if err := binary.Write(out, le, int32(section.n)); err != nil {
+			return err
+		}
+		if section.n != 0 {
+			if _, err := out.Write(unsafe.Slice((*byte)(section.ptr), section.size*section.n)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeOutline(out io.Writer) error {
+	var o C.outline_info
+	rc := C.pdf_outline(&o)
+	defer C.free(unsafe.Pointer(o.entries))
+	defer C.free(unsafe.Pointer(o.titles))
+	if rc < 0 {
+		return status(out, nativeError())
+	}
+	if err := status(out, nil); err != nil {
+		return err
+	}
+	for _, section := range []struct {
+		n    int
+		ptr  unsafe.Pointer
+		size int
+	}{{int(o.n), unsafe.Pointer(o.entries), int(C.sizeof_entry_info)}, {int(o.titles_n), unsafe.Pointer(o.titles), 1}} {
 		if err := binary.Write(out, le, int32(section.n)); err != nil {
 			return err
 		}
@@ -405,6 +452,51 @@ func (c *Client) Render(t Tile) ([]uint32, error) {
 	px := make([]uint32, t.W*t.H)
 	_, e := io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), 4*len(px)))
 	return px, e
+}
+
+// Outline returns the document's outline, flattened depth first: an empty
+// list if it has none.
+func (c *Client) Outline() ([]Entry, error) {
+	if e := c.send(request{5, Tile{}}); e != nil {
+		return nil, e
+	}
+	n, e := readCount(c.out, 65536)
+	if e != nil {
+		return nil, e
+	}
+	wire := make([]wireEntry, n)
+	if e = binary.Read(c.out, le, wire); e != nil {
+		return nil, e
+	}
+	n, e = readCount(c.out, 4<<20)
+	if e != nil {
+		return nil, e
+	}
+	titles := make([]byte, n)
+	if _, e = io.ReadFull(c.out, titles); e != nil {
+		return nil, e
+	}
+	entries := make([]Entry, 0, len(wire))
+	for _, w := range wire {
+		if w.Level < 0 || w.Level >= 32 || w.Page < -1 || int(w.Page) >= len(c.Pages) || w.Title < 0 || int(w.Title) > len(titles) ||
+			!finite(w.X) || !finite(w.Y) || math.Abs(float64(w.X)) > 1e7 || math.Abs(float64(w.Y)) > 1e7 {
+			return nil, errors.New("invalid outline")
+		}
+		entries = append(entries, Entry{int(w.Level), int(w.Page), w.X, w.Y, plain(string(titles[:w.Title]))})
+		titles = titles[w.Title:]
+	}
+	if len(titles) != 0 {
+		return nil, errors.New("invalid outline")
+	}
+	return entries, nil
+}
+
+// plain makes a title one line of valid text: control characters and runs
+// of white space become one space.
+func plain(s string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, "?"), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
 }
 
 // Text returns a page's glyphs and links.

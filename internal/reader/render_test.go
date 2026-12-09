@@ -286,3 +286,6 @@ func TestDarkModeSwapsWholePages(t *testing.T) {
 		t.Fatal("light pages not shown at once from the cache")
 	}
 }
+
+func (flatSource) Outline() ([]pdf.Entry, error) { return nil, nil }
+func (s *lockedSource) Outline() ([]pdf.Entry, error) { return nil, nil }

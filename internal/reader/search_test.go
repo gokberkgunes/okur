@@ -206,3 +206,5 @@ func TestIndexComesLast(t *testing.T) {
 		seen[k.tile.Page] = true
 	}
 }
+
+func (textSource) Outline() ([]pdf.Entry, error) { return nil, nil }

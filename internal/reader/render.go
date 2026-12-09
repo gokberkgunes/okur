@@ -12,6 +12,7 @@ type source interface {
 	Render(pdf.Tile) ([]uint32, error)
 	Text(page int) (pdf.Text, error)
 	Glyphs(page int) ([]pdf.Glyph, error)
+	Outline() ([]pdf.Entry, error)
 }
 type worker interface {
 	source
@@ -146,6 +147,8 @@ func (r *renderer) collect() []result {
 func perform(src source, t task) result {
 	res := result{task: t}
 	switch {
+	case t.outline:
+		res.outline, res.err = src.Outline()
 	case t.index:
 		res.text.Glyphs, res.err = src.Glyphs(int(t.tile.Page))
 	case t.text:

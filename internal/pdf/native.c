@@ -272,3 +272,48 @@ int pdf_text(int n, int search, text_info *out) {
   fz_catch(ctx) return failed();
   return 0;
 }
+
+// walk flattens outline entries depth first. Entries deeper than 32 levels,
+// past 65536 entries or 4 MiB of titles are left out.
+static void walk(fz_outline *o, int level, outline_info *out) {
+  for (; o && level < 32; o = o->next) {
+    if (out->n == 65536)
+      return;
+    if (out->n % 256 == 0) {
+      void *p = realloc(out->entries, (out->n + 256) * sizeof(entry_info));
+      if (!p)
+        fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory");
+      out->entries = p;
+    }
+    size_t len = o->title ? strlen(o->title) : 0;
+    if (len > 1024)
+      len = 1024;
+    if (out->titles_n + len > 4 << 20)
+      return;
+    if (len) {
+      char *p = realloc(out->titles, out->titles_n + len);
+      if (!p)
+        fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory");
+      out->titles = p;
+      memcpy(out->titles + out->titles_n, o->title, len);
+      out->titles_n += len;
+    }
+    int page = o->page.page < 0 ? -1 : fz_page_number_from_location(ctx, doc, o->page);
+    out->entries[out->n++] = (entry_info){level, page, isfinite(o->x) ? o->x : 0,
+                                          isfinite(o->y) ? o->y : 0,
+                                          (int32_t)len};
+    walk(o->down, level + 1, out);
+  }
+}
+// pdf_outline returns the document's outline, flattened.
+int pdf_outline(outline_info *out) {
+  fz_outline *root = NULL;
+  fz_var(root);
+  fz_try(ctx) {
+    root = fz_load_outline(ctx, doc);
+    walk(root, 0, out);
+  }
+  fz_always(ctx) fz_drop_outline(ctx, root);
+  fz_catch(ctx) return failed();
+  return 0;
+}

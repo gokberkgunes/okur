@@ -65,7 +65,7 @@ func (a *App) reload() {
 	a.useConfig(c)
 }
 
-var specialKeys = map[int]string{0x20: "Space", 0xff08: "BackSpace", 0xff0d: "Return", 0xffff: "Delete", 0xff50: "Home", 0xff51: "Left", 0xff52: "Up", 0xff53: "Right", 0xff54: "Down", 0xff55: "PageUp", 0xff56: "PageDown", 0xff57: "End", 0xffc8: "F11"}
+var specialKeys = map[int]string{0xff09: "Tab", 0x20: "Space", 0xff08: "BackSpace", 0xff0d: "Return", 0xffff: "Delete", 0xff50: "Home", 0xff51: "Left", 0xff52: "Up", 0xff53: "Right", 0xff54: "Down", 0xff55: "PageUp", 0xff56: "PageDown", 0xff57: "End", 0xffc8: "F11"}
 
 func keyName(e display.Event) string {
 	if e.Mods&^3 != 0 {
@@ -139,6 +139,10 @@ func (a *App) normalKey(e display.Event) {
 	if key == "BackSpace" && numbered {
 		action = "zoom_percent"
 	}
+	if a.panel.kind != noPanel {
+		a.panelAction(action, count, numbered)
+		return
+	}
 	step := float64(a.cfg.ScrollStep) * a.l.dpi
 	screen := float64(a.l.height)
 	page := a.l.pageAt(0)
@@ -204,6 +208,8 @@ func (a *App) normalKey(e display.Event) {
 		a.win.ToggleFullscreen()
 	case "toggle_dark_mode":
 		a.dark = !a.dark
+	case "toggle_outline":
+		a.openPanel(outlinePanel)
 	case "find_forward", "find_backward":
 		a.query = ""
 		a.editing = true

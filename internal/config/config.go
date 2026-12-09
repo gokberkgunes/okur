@@ -35,7 +35,7 @@ type Config struct {
 var Actions = []string{
 	"pan_left", "pan_right", "scroll_up", "scroll_down", "screen_up", "screen_down", "half_up", "half_down",
 	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
-	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode",
+	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "edit_note", "cycle_color",
 }
@@ -55,7 +55,7 @@ func Default() Config {
 			"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
 			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
-			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"},
+			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"Tab", "t"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
@@ -188,7 +188,7 @@ func value(s string) (string, bool) {
 	return s[1 : len(s)-1], true
 }
 
-var special = []string{"Space", "Return", "BackSpace", "Delete", "Home", "End", "Left", "Right", "Up", "Down", "PageUp", "PageDown", "F11"}
+var special = []string{"Tab", "Space", "Return", "BackSpace", "Delete", "Home", "End", "Left", "Right", "Up", "Down", "PageUp", "PageDown", "F11"}
 
 // validKey reports whether okur can tell a key by this name: one character
 // as typed, or a special name, either with Ctrl+ in front; a special name

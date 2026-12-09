@@ -101,7 +101,7 @@ func browse(uri string) error {
 func (a *App) pointAt() {
 	a.hover = nil
 	inPreview := a.preview != nil && a.my >= float64(a.l.height)/2
-	if !a.dragging && !inPreview && a.my < float64(a.l.height) {
+	if !a.dragging && !inPreview && a.panel.kind == noPanel && a.my < float64(a.l.height) {
 		page := a.l.pageAt(a.my)
 		a.hover = a.linkAt(page, a.l.point(page, a.mx, a.my))
 	}
@@ -130,6 +130,11 @@ func (a *App) handle(e display.Event) {
 		return
 	}
 	defer a.pointAt()
+	if a.panel.kind != noPanel && e.Kind != display.Key {
+		a.mx, a.my, a.dragging = e.X, e.Y, false
+		a.panelPointer(e)
+		return
+	}
 	if e.Kind == display.Press {
 		a.prefix = ""
 		a.digits = ""
@@ -256,6 +261,7 @@ func (a *App) setView(zoom float64, rotation int, x, y float64) {
 func (a *App) key(e display.Event) {
 	k := e.Key
 	if k == 0xff1b {
+		a.panel = panel{}
 		a.selectedID = ""
 		a.prefix = ""
 		a.editingNote = false

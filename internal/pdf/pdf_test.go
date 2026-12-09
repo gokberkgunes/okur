@@ -111,8 +111,6 @@ func TestUnavailableSandboxStopsBeforeParsing(t *testing.T) {
 // page's annotations, objects 6 on.
 func testPDF(t *testing.T, annots ...string) *os.File {
 	t.Helper()
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.4\n")
 	content := "BT /F 14 Tf 12 80 Td (okur test) Tj ET\n"
 	refs := ""
 	for i := range annots {
@@ -120,6 +118,15 @@ func testPDF(t *testing.T, annots ...string) *os.File {
 	}
 	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R /Annots [" + refs + " ] >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content)}
 	objs = append(objs, annots...)
+	return writePDF(t, objs)
+}
+
+// writePDF writes objs as objects 1 on, object 1 the catalog, and opens the
+// file.
+func writePDF(t *testing.T, objs []string) *os.File {
+	t.Helper()
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
 	var offsets []int
 	for i, obj := range objs {
 		offsets = append(offsets, b.Len())
@@ -222,6 +229,35 @@ func TestLinks(t *testing.T) {
 	want := []string{`10 -1 "https://example.org/paper?id=1"`, `40 0 ""`, `70 -1 "file:///etc/passwd"`}
 	if !slices.Equal(got, want) {
 		t.Fatalf("links %q", got)
+	}
+}
+func TestOutline(t *testing.T) {
+	c, err := Open(writePDF(t, []string{
+		"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] >>",
+		"<< /Type /Outlines /First 6 0 R /Last 8 0 R /Count 3 >>",
+		"<< /Title (Introduction) /Parent 5 0 R /Next 8 0 R /First 7 0 R /Last 7 0 R /Count 1 /Dest [3 0 R /XYZ 0 100 0] >>",
+		"<< /Title (Flow\\r  over\\tbeds) /Parent 6 0 R /Dest [4 0 R /XYZ 10 60 0] >>",
+		"<< /Title (Web) /Parent 5 0 R /Prev 6 0 R /A << /S /URI /URI (https://example.org) >> >>",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got, err := c.Outline()
+	want := []Entry{{0, 0, 0, 20, "Introduction"}, {1, 1, 10, 60, "Flow over beds"}, {0, -1, 0, 0, "Web"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("outline %+v, %v", got, err)
+	}
+	plain, err := Open(testPDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if entries, err := plain.Outline(); err != nil || len(entries) != 0 {
+		t.Fatalf("no outline: %+v, %v", entries, err)
 	}
 }
 func TestDarkTiles(t *testing.T) {
