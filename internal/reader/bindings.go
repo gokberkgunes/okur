@@ -139,7 +139,13 @@ func (a *App) normalKey(e display.Event) {
 		}
 		return
 	}
-	if needsMark, prefix := a.keys.prefixes[key]; prefix && (!needsMark || a.selectedID != "" || a.panel.kind == bookmarkPanel) {
+	// In the marks list d alone removes a mark.
+	if key == "d" && a.panel.kind == bookmarkPanel {
+		a.digits = ""
+		a.panelAction("delete_highlight", 0, false)
+		return
+	}
+	if needsMark, prefix := a.keys.prefixes[key]; prefix && (!needsMark || a.selectedID != "") {
 		a.prefix = key
 		return
 	}
@@ -224,7 +230,7 @@ func (a *App) normalKey(e display.Event) {
 	case "mark_save":
 		a.quickMark()
 	case "mark_load":
-		a.markMenu = markMenu{open: true}
+		a.openPanel(bookmarkPanel)
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
 	case "next_mark":

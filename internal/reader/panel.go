@@ -7,14 +7,16 @@ import (
 	"okur/internal/display"
 )
 
-// Two panels. The outline takes the whole window, as zathura's index does.
-// The marks list takes the bottom, as neovim's quickfix list: the page above
-// shows the mark under the cursor as the cursor moves. Keys move through
-// either as they move through pages: j and k an entry, d and u a screen, gg
-// and G to the ends. Return opens the outline's entry, or keeps the mark's
-// place; the panel's own key does too. Escape closes the outline, and takes
-// the marks list back to where it was opened. A click opens an entry, the
-// wheel moves.
+// Two lists, each in a box in the middle of the window: the outline, as
+// zathura's index, and the marks, as neovim's quickfix list, which ' and b
+// both open. In the marks list the page shows the mark under the cursor as
+// the cursor moves; the box takes at most half the window, so the mark's
+// line, a quarter down, shows above it. Keys move through either list as
+// they move through pages: j and k an entry, d and u a screen, gg and G to
+// the ends. Return or l opens the outline's entry, or jumps to the mark; d
+// or Delete removes a mark. Escape or q closes the outline, and takes the
+// marks list back to where it was opened; '' there goes back, as in lf. A
+// click opens an entry, a click outside the box closes it, the wheel moves.
 
 const (
 	noPanel = iota
@@ -97,25 +99,71 @@ func (a *App) sectionAt(p Place) int {
 	return at
 }
 
-// geometry is where the open panel's entries start in a body h pixels high,
-// how many fit, and where the panel's own top is. A header row comes first.
-func (a *App) geometry(h int) (first, fit, top int) {
-	u := a.ui()
-	if a.panel.kind == outlinePanel {
-		first = 2*u.pad + u.step
-		return first, max(1, (h-first-u.pad)/u.step), 0
+// listBox is where the open panel's box lies in a body w × h: its
+// rectangle, its padding, where its entries start, how many fit, and the
+// marks list's columns, the page's and the line's.
+type listBox struct {
+	x, y, w, h, pad, first, fit int
+	pageX, lineX                int
+}
+
+func (a *App) listBox(cw, ch int, u ui, rows []row, title string) listBox {
+	pad, gap, zero := 2*u.pad, u.f.Width("  "), u.f.Width("0")
+	b := listBox{pad: pad}
+	// The marks' columns: the letter, the page, the line.
+	content := 0
+	for _, r := range rows {
+		b.pageX, b.lineX = max(b.pageX, u.f.Width(r.sign)), max(b.lineX, u.f.Width(r.page))
 	}
-	fit = max(1, min(10, (h/2-2*u.pad)/u.step-1))
-	shown := max(1, min(len(a.rows()), fit))
-	top = h - (shown+1)*u.step - 2*u.pad
-	return top + u.pad + u.step, fit, top
+	b.pageX += gap
+	b.lineX += b.pageX + gap
+	for _, r := range rows {
+		if a.panel.kind == bookmarkPanel {
+			content = max(content, b.lineX+u.f.Width(r.text))
+		} else {
+			content = max(content, min(r.level, 8)*gap+u.f.Width(r.text)+2*gap+u.f.Width(r.page))
+		}
+	}
+	most := max(1, min(cw-4*u.pad, 100*zero))
+	b.w = min(most, max(content, u.f.Width(title), 40*zero)+2*pad)
+	room := ch - 4*u.pad // the box leaves a margin
+	if a.panel.kind == bookmarkPanel {
+		room = ch / 2
+	}
+	b.fit = max(1, (room-2*pad+u.step-u.line)/u.step-1)
+	shown := min(len(rows), b.fit)
+	b.h = (1+shown)*u.step - (u.step - u.line) + 2*pad
+	b.x, b.y = max(0, (cw-b.w)/2), max(0, (ch-b.h)/2)
+	b.first = b.y + pad + u.step
+	return b
+}
+
+// box is the open panel's box in the window's body.
+func (a *App) box() listBox {
+	return a.listBox(a.l.width, a.l.height, a.ui(), a.rows(), a.panelTitle())
+}
+
+// panelTitle heads the open panel's box.
+func (a *App) panelTitle() string {
+	n := len(a.rows())
+	switch {
+	case a.panel.kind == bookmarkPanel && n == 0:
+		return "MARKS    none yet: m marks the line under the pointer"
+	case a.panel.kind == bookmarkPanel:
+		return fmt.Sprint("MARKS ", n)
+	case !a.outlined:
+		return "OUTLINE    reading..."
+	case n == 0:
+		return "OUTLINE    this PDF has none"
+	}
+	return "OUTLINE"
 }
 
 // panelAction does a key's action in the open panel.
 func (a *App) panelAction(action string, count int, numbered bool) {
 	p := &a.panel
 	n := len(a.rows())
-	_, rows, _ := a.geometry(a.l.height)
+	fit := a.box().fit
 	was := p.at
 	switch action {
 	case "scroll_down", "next_page", "next_mark":
@@ -123,9 +171,9 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 	case "scroll_up", "previous_page", "previous_mark":
 		p.at -= max(1, count)
 	case "screen_down", "half_down":
-		p.at += rows
+		p.at += fit
 	case "screen_up", "half_up":
-		p.at -= rows
+		p.at -= fit
 	case "first_page", "last_page":
 		switch {
 		case numbered:
@@ -144,12 +192,21 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
 		return
+	case "mark_load":
+		if p.kind == bookmarkPanel { // '' goes back, as in lf
+			a.backOut()
+			a.visit(&a.history, &a.future)
+		} else {
+			a.openPanel(bookmarkPanel)
+		}
+		return
 	case "delete_highlight":
 		if p.kind == bookmarkPanel {
 			a.removeBookmark()
 		}
 	case "quit":
-		a.quit = true
+		a.backOut()
+		return
 	}
 	p.at = max(0, min(p.at, len(a.rows())-1)) // the list may have changed
 	if bs := a.listed(); p.kind == bookmarkPanel && p.at != was && p.at < len(bs) {
@@ -158,9 +215,10 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 }
 
 // openEntry jumps to the outline entry under the cursor, keeping the view's
-// sideways place, or keeps the mark the list shows, and closes the panel.
+// sideways place, or to the mark, and closes the panel.
 func (a *App) openEntry() {
-	if a.panel.kind == outlinePanel {
+	switch a.panel.kind {
+	case outlinePanel:
 		if a.panel.at >= len(a.outline) {
 			return
 		}
@@ -173,6 +231,10 @@ func (a *App) openEntry() {
 		a.jump(e.Page, e.X, e.Y)
 		a.l.pan = pan
 		a.l.clamp()
+	case bookmarkPanel:
+		if bs := a.listed(); a.panel.at < len(bs) {
+			a.goMark(bs[a.panel.at], false)
+		}
 	}
 	a.closePanel()
 }
@@ -187,23 +249,23 @@ func (a *App) backOut() {
 }
 
 // panelPointer handles the pointer while a panel is open: a click on an
-// entry opens it, or in the marks list shows it; a click above the marks
-// list closes it there. The wheel moves the cursor.
+// entry opens it, or in the marks list shows it; a click outside the box
+// closes it where the page is. The wheel moves the cursor.
 func (a *App) panelPointer(e display.Event) {
 	u := a.ui()
-	first, _, top := a.geometry(a.l.height)
+	b := a.box()
 	lead := (u.step - u.line) / 2 // a row's room above its text
 	switch e.Kind {
 	case display.Press:
 		if e.Key != display.LeftButton || e.Y >= float64(a.l.height) {
 			return
 		}
-		if e.Y < float64(top) {
+		if e.X < float64(b.x) || e.X >= float64(b.x+b.w) || e.Y < float64(b.y) || e.Y >= float64(b.y+b.h) {
 			a.closePanel()
 			return
 		}
-		i := a.panel.top + int(math.Floor((e.Y-float64(first-lead))/float64(u.step)))
-		if e.Y < float64(first-lead) || i >= len(a.rows()) {
+		i := a.panel.top + int(math.Floor((e.Y-float64(b.first-lead))/float64(u.step)))
+		if e.Y < float64(b.first-lead) || i >= len(a.rows()) {
 			return
 		}
 		if a.panel.kind == outlinePanel {
@@ -226,51 +288,34 @@ func (a *App) panelPointer(e display.Event) {
 	}
 }
 
-// paintPanel draws the open panel over the body: a header, then the entries,
-// the cursor's on the selection color.
+// paintPanel draws the open panel's box: a header, then the entries, the
+// cursor's on the selection color. A mark's letter is in mark_color.
 func (a *App) paintPanel(c canvas, u ui) {
 	p := &a.panel
-	rows := a.rows()
-	first, fit, top := a.geometry(c.h)
+	rows, title := a.rows(), a.panelTitle()
+	b := a.listBox(c.w, c.h, u, rows, title)
 	p.at = max(0, min(p.at, len(rows)-1))
-	p.top = max(0, min(p.top, p.at), p.at-fit+1)
-	bar, text := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text
-	c.rect(0, top, c.w, c.h-top, bar)
-	margin, gap, lead := 2*u.pad, u.f.Width("  "), (u.step-u.line)/2
-	title := "OUTLINE"
-	switch {
-	case p.kind == bookmarkPanel && len(rows) == 0:
-		title = "MARKS    none yet: m marks the line under the pointer"
-	case p.kind == bookmarkPanel:
-		title = fmt.Sprintf("MARKS %d    Return keeps, Esc goes back, Delete removes", len(rows))
-	case !a.outlined:
-		title += "    reading..."
-	case len(rows) == 0:
-		title += "    this PDF has none"
-	}
-	c.text(u, clip(u, title, c.w-2*margin), margin, first-u.step, text)
-	// The quickfix list's columns: sign, page, line.
-	pageX, lineX := margin+u.f.Width("W")+gap, 0
-	for _, r := range rows {
-		lineX = max(lineX, u.f.Width(r.page))
-	}
-	lineX += pageX + gap
-	for i := p.top; i < min(len(rows), p.top+fit); i++ {
+	p.top = max(0, min(p.top, p.at), p.at-b.fit+1)
+	bar, text, mark := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text, 0xff000000|a.cfg.MarkColor
+	c.rect(b.x, b.y, b.w, b.h, bar)
+	x, right, gap, lead := b.x+b.pad, b.x+b.w-b.pad, u.f.Width("  "), (u.step-u.line)/2
+	c.text(u, clip(u, title, right-x), x, b.first-u.step, text)
+	for i := p.top; i < min(len(rows), p.top+b.fit); i++ {
 		r := rows[i]
-		y := first + (i-p.top)*u.step
-		color := text
+		y := b.first + (i-p.top)*u.step
+		color, sign := text, mark
 		if i == p.at {
-			c.rect(0, y-lead, c.w, u.step, 0xff000000|a.cfg.Selection)
-			color = bar
+			c.rect(b.x, y-lead, b.w, u.step, 0xff000000|a.cfg.Selection)
+			color, sign = bar, bar
 		}
 		if p.kind == bookmarkPanel {
-			c.text(u, r.sign, margin, y, color)
-			c.text(u, r.page, pageX, y, color)
-			c.text(u, clip(u, r.text, c.w-margin-lineX), lineX, y, color)
+			c.text(u, r.sign, x, y, sign)
+			c.text(u, r.page, x+b.pageX, y, color)
+			c.text(u, clip(u, r.text, right-x-b.lineX), x+b.lineX, y, color)
 			continue
 		}
 		indent, page := min(r.level, 8)*gap, u.f.Width(r.page)
-		c.text(u, clip(u, r.text, c.w-2*margin-indent-page-gap), margin+indent, y, color)
-		c.text(u, r.page, c.w-margin-page, y, color)
+		c.text(u, clip(u, r.text, right-x-indent-page-gap), x+indent, y, color)
+		c.text(u, r.page, right-page, y, color)
 	}
 }

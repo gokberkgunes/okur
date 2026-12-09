@@ -51,9 +51,8 @@ func TestOutlinePanel(t *testing.T) {
 	}
 	// A click opens the entry under it.
 	key(0xff09)
-	first, _, _ := a.geometry(a.l.height)
-	u := a.ui()
-	a.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: 50, Y: float64(first + u.step + u.line/2)})
+	b, u := a.box(), a.ui()
+	a.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: float64(b.x + b.pad), Y: float64(b.first + u.step + u.line/2)})
 	if a.panel.kind != noPanel || a.l.scroll != a.l.tops[1]+100 {
 		t.Fatalf("click: panel %+v, scroll %v", a.panel, a.l.scroll)
 	}

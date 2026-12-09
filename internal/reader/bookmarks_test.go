@@ -45,8 +45,9 @@ func TestLineMarks(t *testing.T) {
 	if b := got["b"]; b.Page != 2 || b.Text != "p3 first" {
 		t.Fatalf("b: %+v", b)
 	}
-	// A jump puts the line a quarter down the view.
-	a.press("'")
+	// A jump puts the line a quarter down the view. ' opens the list on b,
+	// the mark above.
+	a.press("'k")
 	a.handle(typed(0xff0d, 0))
 	if a.l.scroll != a.l.tops[1]+32-100 {
 		t.Fatalf("'a: scroll %v", a.l.scroll)
@@ -94,8 +95,8 @@ func TestNextMark(t *testing.T) {
 	}
 }
 
-// b lists the marks at the bottom, as neovim's quickfix list: the page
-// follows the cursor; Return keeps the place, Escape goes back.
+// b lists the marks, as neovim's quickfix list: the page follows the
+// cursor; Return keeps the place, Escape goes back.
 func TestMarkList(t *testing.T) {
 	a := markApp(t)
 	a.l.scroll = a.l.tops[1]
@@ -127,62 +128,55 @@ func TestMarkList(t *testing.T) {
 	if a.l.scroll != 0 {
 		t.Fatal("no way back from the list")
 	}
-	// dh removes; the list stays.
-	a.press("bdh")
+	// d removes; the list stays.
+	a.press("bd")
 	if r, _ := a.store.load(); len(r.Bookmarks) != 1 || a.panel.kind != bookmarkPanel {
 		t.Fatalf("after remove %+v", r.Bookmarks)
 	}
 }
 
-// ' opens the mark menu: j and k move, Return jumps, d removes, ” goes
-// back.
-func TestMarkMenu(t *testing.T) {
+// ' opens the same list: k moves up, Return jumps, d or Delete removes, q
+// or Escape goes back, and ' again goes back where the last jump came from.
+func TestMarkListKeys(t *testing.T) {
 	a := markApp(t)
 	for _, p := range []int{1, 2} {
 		a.l.scroll = a.l.tops[p]
 		a.press("m")
 	}
-	if a.msg != "Mark b: page 3" {
-		t.Fatalf("m: %q", a.msg)
-	}
 	elsewhere := a.l.tops[3]
 	a.l.scroll = elsewhere
 	a.press("'")
-	if !a.markMenu.open || a.markMenu.at != 0 {
-		t.Fatalf("' opened %+v", a.markMenu)
+	if a.panel.kind != bookmarkPanel || a.panel.at != 1 {
+		t.Fatalf("' opened %+v", a.panel)
 	}
-	a.handle(display.Event{Kind: display.Key, Key: 0xffe1}) // Shift alone
-	a.press("jjx")                                          // the cursor stops at the end; x does nothing
+	a.press("k")
 	a.handle(typed(0xff0d, 0))
-	if a.markMenu.open || a.l.scroll != a.l.tops[2]+20-100 {
+	if a.panel.kind != noPanel || a.l.scroll != a.l.tops[1]+20-100 {
 		t.Fatalf("Return went to %v", a.l.scroll)
 	}
 	a.press("''")
-	if a.markMenu.open || a.l.scroll != elsewhere {
-		t.Fatal("'' did not go back")
+	if a.panel.kind != noPanel || a.l.scroll != elsewhere {
+		t.Fatalf("'' went to %v", a.l.scroll)
 	}
 	a.press("`")
-	a.handle(typed(0xff54, 0)) // Down
+	a.handle(typed(0xff54, 0)) // Down: already on the last
 	a.handle(typed(0xff52, 0)) // Up
 	a.press("d")
-	if len(a.record.Bookmarks) != 1 || a.record.Bookmarks[0].Key != "b" || a.msg != "Mark a removed" || !a.markMenu.open {
-		t.Fatalf("d: %+v %q", a.record.Bookmarks, a.msg)
+	if len(a.record.Bookmarks) != 1 || a.record.Bookmarks[0].Key != "b" || a.panel.kind != bookmarkPanel {
+		t.Fatalf("d: %+v", a.record.Bookmarks)
 	}
 	a.handle(typed(0xffff, 0)) // Delete
 	a.press("d")               // nothing left
-	if len(a.record.Bookmarks) != 0 || !a.markMenu.open {
+	if len(a.record.Bookmarks) != 0 || a.panel.kind != bookmarkPanel {
 		t.Fatalf("Delete: %+v", a.record.Bookmarks)
 	}
 	a.handle(typed(0xff1b, 0))
-	if a.markMenu.open {
-		t.Fatal("Escape left the menu open")
+	if a.panel.kind != noPanel || a.l.scroll != elsewhere {
+		t.Fatal("Escape did not go back")
 	}
 	a.press("'q")
-	if a.markMenu.open {
-		t.Fatal("q left the menu open")
-	}
-	if a.l.scroll != elsewhere {
-		t.Fatal("the menu moved the page")
+	if a.panel.kind != noPanel || a.quit {
+		t.Fatal("q did not close the list")
 	}
 }
 
@@ -226,14 +220,15 @@ func TestQuickmarkKeys(t *testing.T) {
 	}
 }
 
-// The mark menu is a box in the middle: the cursor's row on the selection
-// color, the other keys in mark_color.
-func TestMarkMenuBox(t *testing.T) {
+// The marks list is a box in the middle: the cursor's row on the selection
+// color, the other letters in mark_color.
+func TestMarkBox(t *testing.T) {
 	a := markApp(t)
 	for _, p := range []int{1, 2} {
 		a.l.scroll = a.l.tops[p]
 		a.press("m")
 	}
+	a.l.scroll = 0
 	c := canvas{make([]uint32, 600*400), 600, 400}
 	cfg := config.Default()
 	// boxed counts the pixels across the middle of the body in the box's
@@ -247,7 +242,7 @@ func TestMarkMenuBox(t *testing.T) {
 				case 0xff000000 | cfg.Selection:
 					cursor++
 				}
-				// The keys are anti-aliased: reddish, as mark_color.
+				// The letters are anti-aliased: reddish, as mark_color.
 				if p := c.pix[y*600+x]; int(p>>16&0xff)-int(p&0xff) > 60 {
 					keys++
 				}
@@ -257,14 +252,19 @@ func TestMarkMenuBox(t *testing.T) {
 	}
 	a.draw(c, 1)
 	if n, cursor, _ := boxed(); n+cursor != 0 {
-		t.Fatal("box shown before '")
+		t.Fatal("box shown before b")
 	}
-	a.press("'")
+	a.press("b")
 	a.draw(c, 1)
 	if n, cursor, keys := boxed(); n == 0 || cursor == 0 || keys == 0 {
-		t.Fatalf("menu: %d pixels, %d of the cursor, %d of keys", n, cursor, keys)
+		t.Fatalf("list: %d pixels, %d of the cursor, %d of letters", n, cursor, keys)
 	}
 	if c.pix[(a.l.height/2)*600+5] == 0xff000000|cfg.Bar || c.pix[(a.l.height-2)*600+300] == 0xff000000|cfg.Bar {
 		t.Fatal("the box is not in the middle")
+	}
+	// A click outside the box closes it.
+	a.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: 5, Y: 5})
+	if a.panel.kind != noPanel {
+		t.Fatal("a click outside left the list open")
 	}
 }

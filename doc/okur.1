@@ -77,8 +77,8 @@ fit width, fit the page.
 rotate.
 .TP
 .B Tab t
-the outline over the whole window, as zathura's index, the cursor on the
-section in view:
+the outline in a box in the middle of the window, as zathura's index, the
+cursor on the section in view:
 .B j k
 move,
 .B d u
@@ -90,7 +90,7 @@ or a click jumps there.
 .B Tab
 or
 .B esc
-closes it.
+or a click outside closes it.
 .TP
 .B m
 marks a line with the first free letter,
@@ -109,27 +109,32 @@ The line is underlined in
 .BR mark_color ,
 the letter in the margin beside it.
 .TP
-.B \(aq \(ga
-the mark menu: the marks in a box in the middle of the window, as lf
-lists its marks: the letter, the page and the line.
+.B \(aq \(ga b
+the marks in a box in the middle of the window, in the order they come
+in the paper, as neovim's quickfix list: the letter, the page and the
+line.
+The page shows the mark under the cursor as it moves, its line a quarter
+down the window, above the box.
 .B j k
 or the arrows move,
-.B g G
+.B gg G
 go to the ends,
 .B enter
 or
 .B l
-jumps there, the line a quarter down the window,
+jumps there,
 .B d
 or
 .B delete
 removes the mark,
-.B q
-or
 .B esc
-closes.
+or
+.B q
+goes back to where the list was opened,
+.B b
+or a click outside keeps the place.
 .B \(aq\(aq
-goes back, as in lf.
+goes back to where the last jump came from, as in lf.
 .TP
 .B ] [
 the next, the previous mark, as neovim's
@@ -140,21 +145,6 @@ and
 goes three on.
 The status line counts them:
 .IR "(2 of 5)" .
-.TP
-.B b
-every mark at the bottom of the window, in the order they come in the
-paper, as neovim's quickfix list: the letter, the page and the line.
-The page above shows the mark under the cursor as it moves.
-.B enter
-or
-.B b
-keeps the place,
-.B esc
-goes back to where the list was opened,
-.B delete
-or
-.B dh
-removes.
 .TP
 .B / ?
 find forward, backward;

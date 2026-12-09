@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"okur/internal/display"
 	"okur/internal/pdf"
 )
 
@@ -16,19 +15,8 @@ import (
 // marked line is underlined in mark_color, its key in the margin, as a sign
 // in neovim.
 //
-// ' or ` opens the mark menu, the quickmarks in a box in the middle, as lf
-// lists its marks: a cursor moves through them, Return jumps, d removes, and
-// '' goes back. ] and [ jump to the next and the previous mark, as neovim's
-// :cnext and :cprev. b lists every mark at the bottom, as neovim's quickfix
-// list: the page above follows the cursor, Return keeps the place, Escape
-// goes back.
-
-// markMenu is the mark menu while it is open: the quickmark under its
-// cursor.
-type markMenu struct {
-	open bool
-	at   int
-}
+// ] and [ jump to the next and the previous mark, as neovim's :cnext and
+// :cprev. ' or b lists the marks in a box: see panel.go.
 
 // markKeys are the keys m gives, in order.
 const markKeys = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -68,50 +56,6 @@ func (a *App) quickMark() {
 	}
 	a.msg = fmt.Sprintf("Mark %s: page %d", b.Key, b.Page+1)
 }
-
-// menuKey moves through the mark menu. j, k, the arrows, Ctrl+n and
-// Ctrl+p move; g and G go to the ends; Return or l jumps to the mark; d or
-// Delete removes it; ' or ` goes back where the last jump came from, as lf's
-// ”; q closes, as Escape does. Other keys do nothing.
-func (a *App) menuKey(e display.Event) {
-	qs := a.quickmarks()
-	m := &a.markMenu
-	switch keyName(e) {
-	case "j", "Down", "Ctrl+n", "Ctrl+j":
-		m.at++
-	case "k", "Up", "Ctrl+p", "Ctrl+k":
-		m.at--
-	case "g", "Home":
-		m.at = 0
-	case "G", "End":
-		m.at = len(qs) - 1
-	case "Return", "l", "Right":
-		if m.at < len(qs) {
-			a.closeMarkMenu()
-			a.goMark(qs[m.at], true)
-		}
-		return
-	case "d", "Delete":
-		if m.at < len(qs) {
-			gone := qs[m.at]
-			a.saveBookmarks(func(bs []Bookmark) []Bookmark {
-				return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == gone })
-			})
-			a.msg = "Mark " + gone.Key + " removed"
-			qs = a.quickmarks()
-		}
-	case "'", "`":
-		a.closeMarkMenu()
-		a.visit(&a.history, &a.future)
-		return
-	case "q":
-		a.closeMarkMenu()
-		return
-	}
-	m.at = max(0, min(m.at, len(qs)-1))
-}
-
-func (a *App) closeMarkMenu() { a.markMenu.open = false }
 
 // lineOf is the line of glyph i: its box and text.
 func lineOf(gs []pdf.Glyph, i, page int) Mark {
@@ -236,15 +180,6 @@ func (a *App) nextMark(dir, count int) {
 	}
 }
 
-func (a *App) quickmark(k string) (Bookmark, bool) {
-	for _, b := range a.record.Bookmarks {
-		if b.Key == k {
-			return b, true
-		}
-	}
-	return Bookmark{}, false
-}
-
 // saveBookmarks changes the bookmarks under the store's lock, so another
 // window's survive.
 func (a *App) saveBookmarks(edit func([]Bookmark) []Bookmark) {
@@ -254,18 +189,6 @@ func (a *App) saveBookmarks(edit func([]Bookmark) []Bookmark) {
 		return
 	}
 	a.record = r
-}
-
-// quickmarks are the bookmarks with a key, in key order.
-func (a *App) quickmarks() []Bookmark {
-	var qs []Bookmark
-	for _, b := range a.record.Bookmarks {
-		if b.Key != "" {
-			qs = append(qs, b)
-		}
-	}
-	slices.SortFunc(qs, func(x, y Bookmark) int { return cmp.Compare(x.Key, y.Key) })
-	return qs
 }
 
 // section names the outline section a place is in, or "".
@@ -289,58 +212,6 @@ func (a *App) paintBookmarks(c canvas, l *layout, page, px int, u ui) {
 		c.rect(int(x0), int(y1)+px, int(x1-x0), 2*px, color)
 		s := b.Key
 		c.text(u, s, int(x0)-4*px-u.f.Width(s), int(y1-(y1-y0)/5)-u.f.Ascent(), color)
-	}
-}
-
-// paintMarkBox shows the mark menu in a box in the middle of the body, as
-// lf lists its marks: key, page, line. The cursor's row is on the
-// selection color.
-func (a *App) paintMarkBox(c canvas, u ui) {
-	if !a.markMenu.open {
-		return
-	}
-	qs := a.quickmarks()
-	pad := 2 * u.pad
-	fit := max(1, (c.h-2*pad)/u.step-1)
-	top := max(0, a.markMenu.at-fit+1) // the first mark shown
-	lines := [][3]string{{"mark", "page", "line"}}
-	if len(qs) == 0 {
-		lines = append(lines, [3]string{"", "", "none yet: m marks the line under the pointer"})
-	}
-	for _, b := range qs[top:min(len(qs), top+fit)] {
-		lines = append(lines, [3]string{b.Key, fmt.Sprint(b.Page + 1), a.label(b)})
-	}
-	// Each column as wide as its widest entry, and two spaces: the page's
-	// starts at pageX, the line's at lineX.
-	gap, pageX, lineX := u.f.Width("  "), 0, 0
-	for _, l := range lines {
-		pageX, lineX = max(pageX, u.f.Width(l[0])), max(lineX, u.f.Width(l[1]))
-	}
-	pageX += gap
-	lineX += pageX + gap
-	room := max(u.f.Width("……"), min(80*u.f.Width("0"), c.w-4*pad)-lineX)
-	wide := 0
-	for i := range lines {
-		lines[i][2] = clip(u, lines[i][2], room)
-		wide = max(wide, lineX+u.f.Width(lines[i][2]))
-	}
-	w, h := wide+2*pad, len(lines)*u.step-(u.step-u.line)+2*pad
-	x, y := max(0, (c.w-w)/2), max(0, (c.h-h)/2)
-	bar, text, mark := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text, 0xff000000|a.cfg.MarkColor
-	c.rect(x, y, w, h, bar)
-	for i, l := range lines {
-		ly := y + pad + i*u.step
-		key, color := mark, text
-		switch {
-		case i == 0:
-			key = text
-		case len(qs) > 0 && top+i-1 == a.markMenu.at:
-			c.rect(x, ly-(u.step-u.line)/2, w, u.step, 0xff000000|a.cfg.Selection)
-			key, color = bar, bar
-		}
-		c.text(u, l[0], x+pad, ly, key)
-		c.text(u, l[1], x+pad+pageX, ly, color)
-		c.text(u, l[2], x+pad+lineX, ly, color)
 	}
 }
 

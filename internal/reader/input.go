@@ -269,7 +269,6 @@ func (a *App) key(e display.Event) {
 	k := e.Key
 	if k == 0xff1b {
 		a.backOut()
-		a.closeMarkMenu()
 		a.selectedID = ""
 		a.prefix = ""
 		a.editingNote = false
@@ -279,10 +278,6 @@ func (a *App) key(e display.Event) {
 		a.selection = nil
 		a.msg = ""
 		a.digits = ""
-		return
-	}
-	if a.markMenu.open {
-		a.menuKey(e)
 		return
 	}
 	if a.editing || a.editingNote {

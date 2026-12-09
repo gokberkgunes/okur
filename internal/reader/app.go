@@ -107,7 +107,6 @@ type App struct {
 	panel                       panel
 	outline                     []pdf.Entry
 	outlined                    bool // the outline has come
-	markMenu                    markMenu
 	pointerIn                   bool // the pointer is in the window
 	open                        func(uri string) error
 	history, future             []Place
@@ -286,7 +285,7 @@ func (a *App) restore(p Place) {
 func (a *App) draw(c canvas, dpi float64) {
 	u := a.uiAt(dpi)
 	bar := u.line + 2*u.pad
-	if a.hideStatus && !a.editing && !a.editingNote && !a.markMenu.open {
+	if a.hideStatus && !a.editing && !a.editingNote {
 		bar = 0
 	}
 	h := max(1, c.h-bar)
@@ -315,7 +314,6 @@ func (a *App) draw(c canvas, dpi float64) {
 	body := canvas{c.pix[:c.w*h], c.w, h}
 	a.paintPages(body, &a.l, 0)
 	a.paintNote(body, u)
-	a.paintMarkBox(body, u)
 	if a.panel.kind != noPanel {
 		a.paintPanel(body, u)
 	} else if a.preview != nil {
@@ -335,8 +333,6 @@ func (a *App) draw(c canvas, dpi float64) {
 	page := a.l.pageAt(0)
 	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/dpi*100)))
 	switch {
-	case a.markMenu.open:
-		status += "    MARKS: j k move, Return jumps, d removes, Esc closes"
 	case a.editingNote:
 		status += "    NOTE: " + a.note
 	case a.editing:
@@ -351,6 +347,10 @@ func (a *App) draw(c canvas, dpi float64) {
 		status += "    " + a.hover.URI
 	case a.msg != "":
 		status += "    " + a.msg
+	case a.panel.kind == bookmarkPanel:
+		status += "    j k move, Return jumps, d removes, Esc goes back"
+	case a.panel.kind == outlinePanel:
+		status += "    j k move, Return jumps, Esc closes"
 	case a.found.query != "":
 		status += "    " + a.found.status(a.index.left > 0)
 	case a.digits != "":
