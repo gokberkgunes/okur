@@ -1,7 +1,7 @@
 package display
 
 // The protocol code is generated from wayland-protocols and checked in.
-//go:generate sh -c "P=$(pkg-config --variable=pkgdatadir wayland-protocols); for x in stable/xdg-shell/xdg-shell staging/cursor-shape/cursor-shape-v1 unstable/primary-selection/primary-selection-unstable-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1; do n=${x##*/}; wayland-scanner client-header $P/$x.xml $n.h && wayland-scanner private-code $P/$x.xml $n.c || exit; done; wayland-scanner private-code $P/stable/tablet/tablet-v2.xml tablet-v2.c"
+//go:generate sh -c "P=$(pkg-config --variable=pkgdatadir wayland-protocols); for x in stable/xdg-shell/xdg-shell stable/viewporter/viewporter staging/fractional-scale/fractional-scale-v1 staging/cursor-shape/cursor-shape-v1 unstable/primary-selection/primary-selection-unstable-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1; do n=${x##*/}; wayland-scanner client-header $P/$x.xml $n.h && wayland-scanner private-code $P/$x.xml $n.c || exit; done; wayland-scanner private-code $P/stable/tablet/tablet-v2.xml tablet-v2.c"
 
 /*
 #cgo pkg-config: wayland-client xkbcommon
@@ -109,13 +109,16 @@ func (w *Window) Poll() ([]Event, bool, error) {
 	return events, rc != 0, nil
 }
 
-func (w *Window) Pixels() ([]uint32, int, int, int) {
+// Pixels returns the next frame's buffer, its size in pixels and the scale:
+// pixels per window unit, 1.5 on a display scaled by 150%. Events give
+// positions in these pixels.
+func (w *Window) Pixels() ([]uint32, int, int, float64) {
 	var x, y, s C.int
 	p := C.window_pixels(w.native, &x, &y, &s)
 	if p == nil {
 		return nil, 0, 0, 0
 	}
-	return unsafe.Slice((*uint32)(unsafe.Pointer(p)), int(x)*int(y)), int(x), int(y), int(s)
+	return unsafe.Slice((*uint32)(unsafe.Pointer(p)), int(x)*int(y)), int(x), int(y), float64(s) / 120
 }
 func (w *Window) Present() { C.window_present(w.native) }
 func (w *Window) Copy(text string) bool {

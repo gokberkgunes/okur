@@ -6,11 +6,13 @@ import (
 	"sort"
 )
 
+// layout places the pages one under the next, in pixels. dpi is pixels per
+// window unit: 1.5 on a display scaled by 150%.
 type layout struct {
-	sizes                        []pdf.Size
-	tops                         []float64
-	scale, pan, scroll           float64
-	rotation, width, height, dpi int
+	sizes                   []pdf.Size
+	tops                    []float64
+	scale, pan, scroll, dpi float64
+	rotation, width, height int
 }
 
 func (l *layout) dimensions(page int) (float64, float64) {
@@ -20,18 +22,18 @@ func (l *layout) dimensions(page int) (float64, float64) {
 	}
 	return float64(s.W), float64(s.H)
 }
-func (l *layout) rebuild(w, h, dpi int, zoom float64, rotation int) {
+func (l *layout) rebuild(w, h int, dpi, zoom float64, rotation int) {
 	l.width, l.height, l.dpi, l.rotation = w, h, dpi, rotation
 	pw, _ := l.dimensions(0)
-	l.scale = zoom * float64(dpi)
+	l.scale = zoom * dpi
 	if zoom == 0 {
-		l.scale = float64(max(1, w-24*dpi)) / pw
+		l.scale = max(1, float64(w)-math.Round(24*dpi)) / pw
 	}
 	l.scale = max(0.001, min(32, l.scale))
 	l.tops = make([]float64, len(l.sizes)+1)
 	for i := range l.sizes {
 		_, h := l.dimensions(i)
-		l.tops[i+1] = l.tops[i] + math.Ceil(h*l.scale) + float64(12*dpi)
+		l.tops[i+1] = l.tops[i] + math.Ceil(h*l.scale) + math.Round(12*dpi)
 	}
 }
 func (l *layout) origin(page int) (float64, float64) {

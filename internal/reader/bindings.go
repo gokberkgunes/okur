@@ -136,7 +136,7 @@ func (a *App) normalKey(e display.Event) {
 	if key == "BackSpace" && numbered {
 		action = "zoom_percent"
 	}
-	step := float64(a.cfg.ScrollStep * a.l.dpi)
+	step := float64(a.cfg.ScrollStep) * a.l.dpi
 	screen := float64(a.l.height)
 	page := a.l.pageAt(0)
 	switch action {
@@ -179,7 +179,7 @@ func (a *App) normalKey(e display.Event) {
 		if action == "zoom_out" {
 			factor = 1 / factor
 		}
-		a.setView(a.l.scale/float64(a.l.dpi)*factor, a.rotation, e.X, e.Y)
+		a.setView(a.l.scale/a.l.dpi*factor, a.rotation, e.X, e.Y)
 	case "zoom_percent":
 		if !numbered {
 			count = 100
@@ -189,9 +189,8 @@ func (a *App) normalKey(e display.Event) {
 		a.setView(0, a.rotation, float64(a.l.width)/2, 0)
 	case "fit_page":
 		w, h := a.l.dimensions(page)
-		dpi := float64(a.l.dpi)
-		scale := math.Min(float64(max(1, a.l.width-24*a.l.dpi))/w, screen/h)
-		a.setView(scale/dpi, a.rotation, float64(a.l.width)/2, 0)
+		scale := math.Min(max(1, float64(a.l.width)-math.Round(24*a.l.dpi))/w, screen/h)
+		a.setView(scale/a.l.dpi, a.rotation, float64(a.l.width)/2, 0)
 		a.l.scroll = a.l.tops[page]
 		a.l.pan = 0
 	case "rotate":

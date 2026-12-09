@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
 #include "window.h"
 #include "cursor-shape-v1.h"
+#include "fractional-scale-v1.h"
 #include "primary-selection-unstable-v1.h"
+#include "viewporter.h"
 #include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
 #include <errno.h>
@@ -43,12 +45,18 @@ struct window {
   struct zwp_primary_selection_device_manager_v1 *primary_manager;
   struct zwp_primary_selection_device_v1 *primary_device;
   struct zwp_primary_selection_source_v1 *primary_source;
+  struct wp_viewporter *viewporter;
+  struct wp_viewport *viewport;
+  struct wp_fractional_scale_manager_v1 *fractions;
+  struct wp_fractional_scale_v1 *fraction;
   struct wp_cursor_shape_manager_v1 *shapes;
   struct wp_cursor_shape_device_v1 *shape_device;
   struct zxdg_decoration_manager_v1 *decorations;
   struct zxdg_toplevel_decoration_v1 *decoration;
   char *copy, *primary;
   uint32_t serial, entered;
+  // The window is width × height surface units; buffers have scale/120
+  // pixels per unit, fractional where the compositor supports it.
   int width, height, scale, configured, closed, fullscreen, shape;
   // Keys repeat on the client: rate per second after delay ms.
   int rate, delay, repeating;
@@ -64,6 +72,10 @@ static long long now_ms(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
+static int pixels(window *w, int units) {
+  return (int)(((long long)units * w->scale + 60) / 120);
+}
+static double px(window *w, double units) { return units * w->scale / 120; }
 static void release(void *d, struct wl_buffer *b) { ((buffer *)d)->busy = 0; }
 static const struct wl_buffer_listener buffer_events = {.release = release};
 static void discard(buffer *b) {
@@ -147,10 +159,11 @@ static void decorated(void *d, struct zxdg_toplevel_decoration_v1 *t,
 static const struct zxdg_toplevel_decoration_v1_listener decoration_events = {
     .configure = decorated};
 static void enter_surface(void *d, struct wl_surface *s, struct wl_output *o) {}
+// Without fractional scaling, the compositor asks for a whole scale.
 static void preferred_scale(void *d, struct wl_surface *s, int32_t scale) {
   window *w = d;
-  if (scale >= 1 && scale <= 8) {
-    w->scale = scale;
+  if (!w->fraction && scale >= 1 && scale <= 8 && scale * 120 != w->scale) {
+    w->scale = scale * 120;
     input(1, 0, 0, 0, 0, 0);
   }
 }
@@ -160,6 +173,17 @@ static const struct wl_surface_listener surface_events = {
     .leave = enter_surface,
     .preferred_buffer_scale = preferred_scale,
     .preferred_buffer_transform = transform};
+// With it, the scale comes in 120ths: 180 is 1.5.
+static void preferred_fraction(void *d, struct wp_fractional_scale_v1 *f,
+                               uint32_t scale) {
+  window *w = d;
+  if (scale >= 120 && scale <= 960 && (int)scale != w->scale) {
+    w->scale = scale;
+    input(1, 0, 0, 0, 0, 0);
+  }
+}
+static const struct wp_fractional_scale_v1_listener fraction_events = {
+    .preferred_scale = preferred_fraction};
 static int mods(window *w) {
   if (!w->keys)
     return 0;
@@ -213,18 +237,18 @@ static void motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
   window *w = d;
   w->mx = wl_fixed_to_double(x);
   w->my = wl_fixed_to_double(y);
-  input(2, 0, w->mx * w->scale, w->my * w->scale, mods(w), 0);
+  input(2, 0, px(w, w->mx), px(w, w->my), mods(w), 0);
 }
 static void button(void *d, struct wl_pointer *p, uint32_t serial,
                    uint32_t time, uint32_t key, uint32_t state) {
   window *w = d;
   w->serial = serial;
-  input(state ? 3 : 4, key, w->mx * w->scale, w->my * w->scale, mods(w), 0);
+  input(state ? 3 : 4, key, px(w, w->mx), px(w, w->my), mods(w), 0);
 }
 static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t dir,
                  wl_fixed_t value) {
   window *w = d;
-  input(5, dir, wl_fixed_to_double(value) * w->scale, 0, mods(w), 0);
+  input(5, dir, px(w, wl_fixed_to_double(value)), 0, mods(w), 0);
 }
 // Scrolling uses the axis events alone, in surface units, for wheels and
 // touchpads alike; the rest of a frame adds nothing okur needs.
@@ -279,8 +303,8 @@ static void key_leave(void *d, struct wl_keyboard *k, uint32_t serial,
 // press reports a key with the character it types, if any: keysyms alone do
 // not give Turkish ğ, ı or ş as Unicode.
 static void press(window *w, uint32_t code) {
-  input(6, xkb_state_key_get_one_sym(w->keys, code + 8), w->mx * w->scale,
-        w->my * w->scale, mods(w), xkb_state_key_get_utf32(w->keys, code + 8));
+  input(6, xkb_state_key_get_one_sym(w->keys, code + 8), px(w, w->mx),
+        px(w, w->my), mods(w), xkb_state_key_get_utf32(w->keys, code + 8));
 }
 // A held key repeats as the compositor's repeat_info says. From version 10
 // the compositor may send the repeats itself, as state 2.
@@ -376,6 +400,8 @@ static void registry(void *d, struct wl_registry *r, uint32_t name,
   BIND(shell, xdg_wm_base_interface, 7);
   BIND(manager, wl_data_device_manager_interface, 3);
   BIND(primary_manager, zwp_primary_selection_device_manager_v1_interface, 1);
+  BIND(viewporter, wp_viewporter_interface, 1);
+  BIND(fractions, wp_fractional_scale_manager_v1_interface, 1);
   BIND(shapes, wp_cursor_shape_manager_v1_interface, 1);
   BIND(decorations, zxdg_decoration_manager_v1_interface, 1);
   // Version 10 adds keys the compositor repeats; 11 would add pointer warps.
@@ -538,7 +564,7 @@ window *window_open(char *title) {
     return NULL;
   w->width = 900;
   w->height = 760;
-  w->scale = 1;
+  w->scale = 120;
   w->rate = 25;
   w->delay = 600;
   w->display = wl_display_connect(NULL);
@@ -570,6 +596,14 @@ window *window_open(char *title) {
   }
   w->surface = wl_compositor_create_surface(w->compositor);
   wl_surface_add_listener(w->surface, &surface_events, w);
+  // Fractional scaling draws buffers at the exact scale, and the viewport
+  // shows them at the window's size.
+  if (w->fractions && w->viewporter) {
+    w->viewport = wp_viewporter_get_viewport(w->viewporter, w->surface);
+    w->fraction = wp_fractional_scale_manager_v1_get_fractional_scale(
+        w->fractions, w->surface);
+    wp_fractional_scale_v1_add_listener(w->fraction, &fraction_events, w);
+  }
   w->xdg = xdg_wm_base_get_xdg_surface(w->shell, w->surface);
   xdg_surface_add_listener(w->xdg, &xdg_events, w);
   w->top = xdg_surface_get_toplevel(w->xdg);
@@ -630,8 +664,8 @@ int window_poll(window *w, int wake) {
 uint32_t *window_pixels(window *w, int *width, int *height, int *scale) {
   if (w->frame || !w->configured)
     return NULL;
-  int64_t x = (int64_t)w->width * w->scale, y = (int64_t)w->height * w->scale;
-  if (x > 16384 || y > 16384 || x * y > 32 * 1024 * 1024) {
+  int64_t x = pixels(w, w->width), y = pixels(w, w->height);
+  if (x < 1 || y < 1 || x > 16384 || y > 16384 || x * y > 32 * 1024 * 1024) {
     w->closed = 1;
     snprintf(error, sizeof(error), "window exceeds framebuffer limit");
     return NULL;
@@ -671,10 +705,15 @@ void window_cursor(window *w, int shape) {
 void window_present(window *w) {
   buffer *b = w->back;
   b->busy = 1;
-  if (wl_surface_get_version(w->surface) >= 3)
-    wl_surface_set_buffer_scale(w->surface, w->scale);
+  if (w->viewport)
+    wp_viewport_set_destination(w->viewport, w->width, w->height);
+  else if (wl_surface_get_version(w->surface) >= 3)
+    wl_surface_set_buffer_scale(w->surface, w->scale / 120);
   wl_surface_attach(w->surface, b->wl, 0, 0);
-  wl_surface_damage(w->surface, 0, 0, w->width, w->height);
+  if (wl_surface_get_version(w->surface) >= 4)
+    wl_surface_damage_buffer(w->surface, 0, 0, b->w, b->h);
+  else
+    wl_surface_damage(w->surface, 0, 0, w->width, w->height);
   w->frame = wl_surface_frame(w->surface);
   wl_callback_add_listener(w->frame, &frame_events, w);
   wl_surface_commit(w->surface);
@@ -725,6 +764,14 @@ void window_close(window *w) {
     xdg_toplevel_destroy(w->top);
   if (w->xdg)
     xdg_surface_destroy(w->xdg);
+  if (w->fraction)
+    wp_fractional_scale_v1_destroy(w->fraction);
+  if (w->fractions)
+    wp_fractional_scale_manager_v1_destroy(w->fractions);
+  if (w->viewport)
+    wp_viewport_destroy(w->viewport);
+  if (w->viewporter)
+    wp_viewporter_destroy(w->viewporter);
   if (w->surface)
     wl_surface_destroy(w->surface);
   if (w->shell)

@@ -150,7 +150,7 @@ func (a *App) handle(e display.Event) {
 			if e.X > 0 {
 				factor = 1 / factor
 			}
-			a.setView(a.l.scale/float64(a.l.dpi)*factor, a.rotation, a.mx, a.my)
+			a.setView(a.l.scale/a.l.dpi*factor, a.rotation, a.mx, a.my)
 		} else {
 			if e.Key == 1 || e.Mods&2 != 0 {
 				a.l.pan += e.X * 3

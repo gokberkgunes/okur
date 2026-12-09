@@ -251,8 +251,12 @@ func (a *App) restore(p Place) {
 	page := max(0, min(p.Page, len(a.l.sizes)-1))
 	a.l.anchor(page, pdf.Point{X: float32(p.X), Y: float32(p.Y)}, float64(a.l.width)/2, 0)
 }
-func (a *App) draw(c canvas, dpi int) {
-	bar := 21 * dpi
+
+// draw paints a frame of c.w × c.h pixels, dpi pixels to a window unit. The
+// UI font and bars scale by whole pixels: ui.
+func (a *App) draw(c canvas, dpi float64) {
+	ui := max(1, int(math.Round(dpi)))
+	bar := 21 * ui
 	if a.hideStatus && !a.editing && !a.editingNote {
 		bar = 0
 	}
@@ -280,20 +284,20 @@ func (a *App) draw(c canvas, dpi int) {
 	a.paintPages(body, &a.l, 0)
 	if a.preview != nil {
 		start := h / 2
-		ph := h - start - 18*dpi
+		ph := h - start - 18*ui
 		if ph > 0 {
-			pane := canvas{c.pix[(start+18*dpi)*c.w : c.w*h], c.w, ph}
+			pane := canvas{c.pix[(start+18*ui)*c.w : c.w*h], c.w, ph}
 			l := layout{sizes: a.l.sizes}
 			l.rebuild(c.w, ph, dpi, a.zoom, a.rotation)
 			dest := int(a.preview.Page)
 			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
 			a.paintPages(pane, &l, 1)
-			c.rect(0, start, c.w, 18*dpi, 0xff28443f)
-			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*dpi, start+5*dpi, dpi)
+			c.rect(0, start, c.w, 18*ui, 0xff28443f)
+			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui)
 		}
 	}
 	page := a.l.pageAt(0)
-	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/float64(dpi)*100)))
+	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/dpi*100)))
 	switch {
 	case a.editingNote:
 		status += "    NOTE: " + a.note
@@ -315,7 +319,7 @@ func (a *App) draw(c canvas, dpi int) {
 		status += "    FIT WIDTH"
 	}
 	c.rect(0, h, c.w, c.h-h, 0xff242929)
-	c.label(status, 8*dpi, h+6*dpi, dpi)
+	c.label(status, 8*ui, h+6*ui, ui)
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
@@ -397,6 +401,7 @@ func (a *App) tiles(l *layout, page, top, bottom, width int) []task {
 }
 func (a *App) paintPages(c canvas, l *layout, pane int) {
 	c.rect(0, 0, c.w, c.h, 0xff303536)
+	ui := max(1, int(math.Round(l.dpi)))
 	for i := l.pageAt(0); i < len(l.sizes); i++ {
 		ox, oy, w, h := l.frame(i)
 		if oy >= c.h {
@@ -433,7 +438,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 					c.tile(k.tile, r.pixels, x, y)
 				default:
 					c.rect(x, y, int(k.tile.W), int(k.tile.H), 0xff645454)
-					c.label("Render error", x+8, y+8, l.dpi)
+					c.label("Render error", x+8*ui, y+8*ui, ui)
 				}
 			}
 		}
