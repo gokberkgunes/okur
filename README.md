@@ -31,7 +31,7 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Follow a reference | Click an internal PDF link. Right-click it to preview the destination. Escape dismisses the preview. |
 | Window | F11 toggles fullscreen. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
 
-The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Okur leaves the color-scheme shortcuts and commands for portals, bookmarks, and the outline available for future implementation.
+The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Every color is set in the config: highlights, selection, search matches, and the status line.
 
 Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 

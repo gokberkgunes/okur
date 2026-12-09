@@ -14,12 +14,17 @@ import (
 	"strings"
 )
 
-// Config holds all settings.
+// Config holds all settings. Colors are 0xRRGGBB.
 type Config struct {
 	StatusBar  bool                // the status line shows when okur starts
 	ScrollStep int                 // screen pixels h, j, k and l move
 	ZoomStep   int                 // percent + and - zoom
 	Workers    int                 // processes rendering pages at once, 1 to 4
+	Highlights []uint32            // highlight colors, which c cycles through
+	Selection  uint32              // the selection's color
+	Search     uint32              // search matches' color
+	Background uint32              // around the pages
+	Bar, Text  uint32              // the status line and its text
 	Keys       map[string][]string // each action's keys
 }
 
@@ -36,20 +41,22 @@ var Actions = []string{
 // workers gave most of the gain of 4 at two thirds of the CPU per tile
 // (make speed).
 func Default() Config {
-	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Keys: map[string][]string{
-		"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
-		"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
-		"half_up": {"Shift+Space"}, "half_down": {"Space"},
-		"previous_page": {"K", "U", "Up"}, "next_page": {"J", "D", "Down"},
-		"first_page": {"g,g", "Home"}, "last_page": {"G", "End"}, "numbered_page": {"Return"},
-		"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
-		"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
-		"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
-		"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"},
-		"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
-		"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
-		"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
-	}}
+	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2,
+		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80,
+		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, Keys: map[string][]string{
+			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
+			"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
+			"half_up": {"Shift+Space"}, "half_down": {"Space"},
+			"previous_page": {"K", "U", "Up"}, "next_page": {"J", "D", "Down"},
+			"first_page": {"g,g", "Home"}, "last_page": {"G", "End"}, "numbered_page": {"Return"},
+			"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
+			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
+			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
+			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"},
+			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
+			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
+			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
+		}}
 }
 
 // Path is $XDG_CONFIG_HOME/okur/okur.conf, or ~/.config/okur/okur.conf.
@@ -121,6 +128,25 @@ func Load(path string) (Config, error) {
 				return c, bad(k)
 			}
 			c.StatusBar = v == "true"
+		case "highlight_colors":
+			c.Highlights = nil
+			for _, f := range strings.Fields(v) {
+				color, ok := hex(f)
+				if !ok || len(c.Highlights) == 16 {
+					return c, bad(k)
+				}
+				c.Highlights = append(c.Highlights, color)
+			}
+			if len(c.Highlights) == 0 {
+				return c, bad(k)
+			}
+		case "selection_color", "search_color", "background", "statusbar_background", "statusbar_text":
+			color, ok := hex(v)
+			if !ok {
+				return c, bad(k)
+			}
+			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "background": &c.Background,
+				"statusbar_background": &c.Bar, "statusbar_text": &c.Text}[k] = color
 		case "scroll_step", "zoom_step", "workers":
 			limit := map[string]int{"scroll_step": 10000, "zoom_step": 400, "workers": 4}[k]
 			i, err := strconv.Atoi(v)
@@ -136,6 +162,15 @@ func Load(path string) (Config, error) {
 		return c, err
 	}
 	return c, clash(c.Keys, lines)
+}
+
+// hex reads a color as #rrggbb.
+func hex(s string) (uint32, bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s[1:], 16, 32)
+	return uint32(v), err == nil
 }
 
 // value reads one value: "quoted", 'quoted' or bare.

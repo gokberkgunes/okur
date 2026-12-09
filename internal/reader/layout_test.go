@@ -16,7 +16,7 @@ func TestFractionalScale(t *testing.T) {
 		t.Fatalf("scale %v, second page at %v", a.l.scale, a.l.tops[1])
 	}
 	// The status line is 21 units at a whole 2 pixels each.
-	bar := uint32(0xff242929)
+	bar := 0xff000000 | config.Default().Bar
 	if c.pix[(600-42)*900+899] != bar || c.pix[(600-43)*900+899] == bar {
 		t.Fatal("status line height")
 	}

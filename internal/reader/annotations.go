@@ -64,7 +64,7 @@ func (a *App) changeMark(key int) {
 				if key == 'e' {
 					m.Note = a.note
 				} else {
-					m.Color = (m.Color + 1) % 3
+					m.Color = (m.Color%len(a.cfg.Highlights) + 1) % len(a.cfg.Highlights)
 				}
 			}
 		}
@@ -80,4 +80,10 @@ func (a *App) changeMark(key int) {
 	} else {
 		a.msg = "Highlight updated"
 	}
+}
+
+// highlightColor is a highlight's color from the config's list. A list made
+// shorter wraps around.
+func (a *App) highlightColor(m Mark) uint32 {
+	return a.cfg.Highlights[max(0, m.Color)%len(a.cfg.Highlights)]
 }

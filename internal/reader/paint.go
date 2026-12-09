@@ -26,8 +26,9 @@ func (c canvas) rect(x, y, w, h int, color uint32) {
 	}
 }
 
-// Fill the transformed quadrilateral by scanline, preserving slanted baselines.
-func (c canvas) overlay(l *layout, page int, q pdf.Quad, color int) {
+// overlay tints the transformed quadrilateral by scanline, keeping slanted
+// baselines. color multiplies, as a highlighter on paper.
+func (c canvas) overlay(l *layout, page int, q pdf.Quad, color uint32) {
 	ox, oy := l.origin(page)
 	var xs, ys [4]float64
 	for i, p := range []pdf.Point{q.UL, q.UR, q.LR, q.LL} {
@@ -35,6 +36,7 @@ func (c canvas) overlay(l *layout, page int, q pdf.Quad, color int) {
 		xs[i] = x*l.scale + ox
 		ys[i] = y*l.scale + oy
 	}
+	cr, cg, cb := int(color>>16&255), int(color>>8&255), int(color&255)
 	low := max(0, int(math.Floor(min(ys[0], ys[1], ys[2], ys[3]))))
 	high := min(c.h, int(math.Ceil(max(ys[0], ys[1], ys[2], ys[3]))))
 	for y := low; y < high; y++ {
@@ -55,25 +57,9 @@ func (c canvas) overlay(l *layout, page int, q pdf.Quad, color int) {
 		row := c.pix[y*c.w : (y+1)*c.w]
 		for x := max(0, int(math.Ceil(lo-.5))); x < min(c.w, int(math.Ceil(hi-.5))); x++ {
 			p := row[x]
-			r, g, b := p>>16&255, p>>8&255, p&255
-			switch color {
-			case -1: // the selection
-				r = r * 5 / 9
-				g = g * 7 / 9
-			case -2: // search hits
-				g = g * 4 / 5
-				b = b / 2
-			case 1:
-				r = r * 2 / 3
-				b = b * 3 / 4
-			case 2:
-				g = g * 2 / 3
-				b = b * 4 / 5
-			default:
-				g = g * 9 / 10
-				b = b / 3
-			}
-			row[x] = 0xff000000 | r<<16 | g<<8 | b
+			r, g, b := int(p>>16&255), int(p>>8&255), int(p&255)
+			r, g, b = r*(cr+1)>>8, g*(cg+1)>>8, b*(cb+1)>>8
+			row[x] = 0xff000000 | uint32(r)<<16 | uint32(g)<<8 | uint32(b)
 		}
 	}
 }

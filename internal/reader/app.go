@@ -292,8 +292,8 @@ func (a *App) draw(c canvas, dpi float64) {
 			dest := int(a.preview.Page)
 			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
 			a.paintPages(pane, &l, 1)
-			c.rect(0, start, c.w, 18*ui, 0xff28443f)
-			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui, 0xfff1f1ef)
+			c.rect(0, start, c.w, 18*ui, 0xff000000|a.cfg.Bar)
+			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui, 0xff000000|a.cfg.Text)
 		}
 	}
 	page := a.l.pageAt(0)
@@ -318,8 +318,8 @@ func (a *App) draw(c canvas, dpi float64) {
 	case a.zoom == 0:
 		status += "    FIT WIDTH"
 	}
-	c.rect(0, h, c.w, c.h-h, 0xff242929)
-	c.label(status, 8*ui, h+6*ui, ui, 0xfff1f1ef)
+	c.rect(0, h, c.w, c.h-h, 0xff000000|a.cfg.Bar)
+	c.label(status, 8*ui, h+6*ui, ui, 0xff000000|a.cfg.Text)
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
@@ -400,7 +400,7 @@ func (a *App) tiles(l *layout, page, top, bottom, width int) []task {
 	return a.tilesIn(l, page, -ox, top-oy, width-ox, bottom-oy)
 }
 func (a *App) paintPages(c canvas, l *layout, pane int) {
-	c.rect(0, 0, c.w, c.h, 0xff303536)
+	c.rect(0, 0, c.w, c.h, 0xff000000|a.cfg.Background)
 	ui := max(1, int(math.Round(l.dpi)))
 	for i := l.pageAt(0); i < len(l.sizes); i++ {
 		ox, oy, w, h := l.frame(i)
@@ -448,7 +448,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		for _, m := range a.record.Highlights {
 			if m.Page == i {
 				for _, q := range m.Quads {
-					c.overlay(l, i, q, m.Color)
+					c.overlay(l, i, q, a.highlightColor(m))
 				}
 			}
 		}
@@ -456,7 +456,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		for _, m := range a.selection {
 			if m.Page == i {
 				for _, q := range m.Quads {
-					c.overlay(l, i, q, -1)
+					c.overlay(l, i, q, a.cfg.Selection)
 				}
 			}
 		}
