@@ -151,8 +151,17 @@ func (a *App) goMark(b Bookmark, push bool) bool {
 	return true
 }
 
+// lastMark is the mark ] or [ last went to, and the view it left: at the
+// paper's end the view stops before the mark's line comes a quarter down,
+// and counting from there would find the same mark again.
+type lastMark struct {
+	b             Bookmark
+	scroll, scale float64
+}
+
 // nextMark jumps count marks on (dir 1) or back (dir -1) from the line a
-// quarter down the view, where jumps put a mark: ] and [.
+// quarter down the view, where jumps put a mark, or from the mark it last
+// went to while the view stays there: ] and [.
 func (a *App) nextMark(dir, count int) {
 	var bs []Bookmark
 	for _, b := range a.listed() {
@@ -165,12 +174,17 @@ func (a *App) nextMark(dir, count int) {
 	here := float64(a.l.point(page, float64(a.l.width)/2, y).Y)
 	// The mark at here, as after a jump to it, is neither above nor below.
 	below, above := len(bs), -1
-	for i, b := range bs {
-		switch {
-		case b.Page < page || b.Page == page && b.Y < here-1:
-			above = i
-		case below == len(bs) && (b.Page > page || b.Y > here+1):
-			below = i
+	last := slices.Index(bs, a.lastMark.b)
+	if last >= 0 && a.lastMark.scroll == a.l.scroll && a.lastMark.scale == a.l.scale {
+		below, above = last+1, last-1
+	} else {
+		for i, b := range bs {
+			switch {
+			case b.Page < page || b.Page == page && b.Y < here-1:
+				above = i
+			case below == len(bs) && (b.Page > page || b.Y > here+1):
+				below = i
+			}
 		}
 	}
 	n := max(1, count)
@@ -188,6 +202,7 @@ func (a *App) nextMark(dir, count int) {
 		}
 		i = max(0, min(i, len(bs)-1))
 		a.goMark(bs[i], true)
+		a.lastMark = lastMark{bs[i], a.l.scroll, a.l.scale}
 		a.msg = fmt.Sprintf("(%d of %d) %s", i+1, len(bs), a.label(bs[i]))
 	}
 }

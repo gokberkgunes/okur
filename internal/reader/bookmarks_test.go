@@ -303,3 +303,29 @@ func TestUnplacedMarks(t *testing.T) {
 		t.Fatalf("]: %q", a.msg)
 	}
 }
+
+// At the paper's end the view stops before a mark's line comes a quarter
+// down: ] and [ count from the mark they went to.
+func TestNextMarkAtTheEnd(t *testing.T) {
+	a := markApp(t)
+	at := func(y float32, text, key string) Bookmark {
+		q := pdf.Quad{UL: pdf.Point{X: 20, Y: y}, UR: pdf.Point{X: 200, Y: y}, LL: pdf.Point{X: 20, Y: y + 10}, LR: pdf.Point{X: 200, Y: y + 10}}
+		return Bookmark{Key: key, Page: 3, X: 20, Y: float64(y), Line: q, Text: text}
+	}
+	a.record.Bookmarks = []Bookmark{at(700, "x", "a"), at(760, "y", "b")}
+	for _, c := range []struct{ key, want string }{
+		{"]", "(1 of 2) x"}, {"]", "(2 of 2) y"}, {"]", "No mark below"},
+		{"[", "(1 of 2) x"}, {"[", "No mark above"},
+	} {
+		a.press(c.key)
+		if a.msg != c.want {
+			t.Fatalf("%s: %q, want %q", c.key, a.msg, c.want)
+		}
+	}
+	// Once the view moves, ] counts from the quarter line again.
+	a.l.scroll = 0
+	a.press("]")
+	if a.msg != "(1 of 2) x" {
+		t.Fatalf("] after moving: %q", a.msg)
+	}
+}

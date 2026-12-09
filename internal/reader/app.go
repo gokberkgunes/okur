@@ -108,6 +108,7 @@ type App struct {
 	outline                     []pdf.Entry
 	outlined                    bool // the outline has come
 	pointerIn                   bool // the pointer is in the window
+	lastMark                    lastMark
 	open                        func(uri string) error
 	history, future             []Place
 	prefix                      string
