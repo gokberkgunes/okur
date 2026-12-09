@@ -35,4 +35,4 @@ The normal reading layout follows your Zathura choices where the viewers disagre
 
 Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 
-This first implementation supports unencrypted PDFs. Outline and bookmark panels and password prompts remain future work.
+A PDF with a password asks for it in a black box in the window. Outline and bookmark panels remain future work.

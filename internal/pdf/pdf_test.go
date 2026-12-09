@@ -255,6 +255,55 @@ func TestDarkTiles(t *testing.T) {
 		t.Fatal("light tile with colors accepted")
 	}
 }
+
+// lockedWorker opens the test PDF locked with the password "sesame".
+func lockedWorker(t *testing.T) *Client {
+	t.Helper()
+	qpdf, err := exec.LookPath("qpdf")
+	if err != nil {
+		t.Skip("qpdf makes the locked test PDF")
+	}
+	plain := testPDF(t)
+	locked := filepath.Join(t.TempDir(), "locked.pdf")
+	if out, err := exec.Command(qpdf, "--encrypt", "sesame", "owner", "256", "--", plain.Name(), locked).CombinedOutput(); err != nil {
+		t.Fatalf("qpdf: %v %s", err, out)
+	}
+	f, err := os.Open(locked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	c, err := Open(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	return c
+}
+func TestLockedWorkerWaits(t *testing.T) {
+	c := lockedWorker(t)
+	if !c.Locked || c.Pages != nil {
+		t.Fatalf("locked %v, pages %v", c.Locked, c.Pages)
+	}
+	if _, err := c.Text(0); err == nil {
+		t.Fatal("locked worker served text")
+	}
+}
+func TestUnlock(t *testing.T) {
+	c := lockedWorker(t)
+	for _, wrong := range []string{"", "open", "sesame\x00"} {
+		if err := c.Unlock(wrong); err != ErrPassword || !c.Locked {
+			t.Fatalf("%q: %v, locked %v", wrong, err, c.Locked)
+		}
+	}
+	if err := c.Unlock("sesame"); err != nil || c.Locked || len(c.Pages) != 1 {
+		t.Fatalf("unlock: %v, locked %v, pages %v", err, c.Locked, c.Pages)
+	}
+	text, err := c.Text(0)
+	if err != nil || len(text.Glyphs) != len("okur test") {
+		t.Fatalf("text after unlock: %v %v", text.Glyphs, err)
+	}
+}
 func TestRejectOversizedReply(t *testing.T) {
 	var b bytes.Buffer
 	binary.Write(&b, le, int32(131073))

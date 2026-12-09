@@ -28,6 +28,8 @@ static int failed(void) {
   return -1;
 }
 
+// pdf_start opens the document and returns its page count, or -2 if it needs
+// a password: pdf_unlock then takes one.
 int pdf_start(int fd) {
   FILE *file = fdopen(fd, "rb");
   if (!file) {
@@ -45,11 +47,21 @@ int pdf_start(int fd) {
   fz_try(ctx) {
     s = fz_open_file_ptr_no_close(ctx, file);
     doc = (fz_document *)pdf_open_document_with_stream(ctx, s);
-    if (fz_needs_password(ctx, doc))
-      fz_throw(ctx, FZ_ERROR_ARGUMENT, "password-protected PDF");
-    pages = fz_count_pages(ctx, doc);
+    pages = fz_needs_password(ctx, doc) ? -2 : fz_count_pages(ctx, doc);
   }
   fz_always(ctx) fz_drop_stream(ctx, s);
+  fz_catch(ctx) return failed();
+  return pages;
+}
+
+// pdf_unlock tries a password: the page count if it opens the document, -2 if
+// it does not.
+int pdf_unlock(const char *password) {
+  int pages = -2;
+  fz_try(ctx) {
+    if (fz_authenticate_password(ctx, doc, password))
+      pages = fz_count_pages(ctx, doc);
+  }
   fz_catch(ctx) return failed();
   return pages;
 }

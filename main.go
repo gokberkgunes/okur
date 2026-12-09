@@ -76,10 +76,31 @@ func read(path string) error {
 		return err
 	}
 	defer win.Close()
+	// A locked document asks for its password in the window; each worker
+	// started later gets it too.
+	password := ""
+	if client.Locked {
+		pw, ok, err := reader.Unlock(win, client, cfg)
+		if err != nil || !ok {
+			client.Close()
+			return err
+		}
+		password = pw
+	}
+	open := func() (*pdf.Client, error) {
+		c, err := pdf.Open(f)
+		if err == nil && c.Locked {
+			if err = c.Unlock(password); err != nil {
+				c.Close()
+				return nil, err
+			}
+		}
+		return c, err
+	}
 	s := <-loaded
 	if s.err != nil {
 		client.Close()
 		return s.err
 	}
-	return reader.Run(win, client, func() (*pdf.Client, error) { return pdf.Open(f) }, s.store, s.record, cfg, cfgPath)
+	return reader.Run(win, client, open, s.store, s.record, cfg, cfgPath)
 }

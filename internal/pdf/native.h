@@ -30,6 +30,7 @@ typedef struct {
 int confine(void);
 int mark_close_on_exec(void);
 int pdf_start(int fd);
+int pdf_unlock(const char *password);
 int pdf_size(int page, float *w, float *h);
 int pdf_tile(int page, float scale, int rotation, int x, int y, int w, int h,
              int dark, unsigned ink, unsigned paper, unsigned char *pixels);

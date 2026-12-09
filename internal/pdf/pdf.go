@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -71,7 +72,6 @@ type Tile struct {
 	Dark                 int32
 	Ink, Paper           uint32
 }
-
 type request struct {
 	Op int32
 	Tile
@@ -148,6 +148,34 @@ func Worker() error {
 		return err
 	}
 	n := int(C.pdf_start(3))
+	// A document with a password waits for it. Each try gets the same
+	// answer as the start: still locked, or the pages.
+	for n == -2 {
+		if err := status(out, nil); err != nil {
+			return err
+		}
+		if err := binary.Write(out, le, int32(-1)); err != nil {
+			return err
+		}
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		var q request
+		if err := binary.Read(os.Stdin, le, &q); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if q.Op != 4 || q.Page < 0 || q.Page > maxPassword {
+			return errors.New("invalid unlock request")
+		}
+		password := make([]byte, q.Page+1) // NUL-terminated for C
+		if _, err := io.ReadFull(os.Stdin, password[:q.Page]); err != nil {
+			return err
+		}
+		n = int(C.pdf_unlock((*C.char)(unsafe.Pointer(&password[0]))))
+		clear(password)
+	}
 	var err error
 	if n < 0 {
 		err = nativeError()
@@ -251,11 +279,14 @@ func writeText(out io.Writer, page int, search bool) error {
 	return nil
 }
 
+// Client is one worker. A Locked client waits for Unlock; it has no Pages
+// until then.
 type Client struct {
-	Pages []Size
-	cmd   *exec.Cmd
-	in    io.WriteCloser
-	out   *bufio.Reader
+	Pages  []Size
+	Locked bool
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	out    *bufio.Reader
 }
 
 func Open(f *os.File) (*Client, error) {
@@ -302,21 +333,53 @@ func (c *Client) header() error {
 	if e := readStatus(c.out); e != nil {
 		return e
 	}
-	n, e := readCount(c.out, maxPages)
-	if e != nil {
+	var n int32
+	if e := binary.Read(c.out, le, &n); e != nil {
 		return e
 	}
-	if n == 0 {
-		return errors.New("empty document")
+	c.Locked = n == -1
+	if c.Locked {
+		return nil
+	}
+	if n <= 0 || n > maxPages {
+		return errors.New("invalid page count")
 	}
 	c.Pages = make([]Size, n)
-	if e = binary.Read(c.out, le, c.Pages); e != nil {
+	if e := binary.Read(c.out, le, c.Pages); e != nil {
 		return e
 	}
 	for _, s := range c.Pages {
 		if !s.valid() {
 			return errors.New("invalid page bounds")
 		}
+	}
+	return nil
+}
+
+// ErrPassword is a wrong password for a locked document.
+var ErrPassword = errors.New("wrong password")
+
+const maxPassword = 1024
+
+// Unlock gives a locked document its password: ErrPassword if it is wrong.
+func (c *Client) Unlock(password string) error {
+	if !c.Locked {
+		return nil
+	}
+	if len(password) > maxPassword || strings.IndexByte(password, 0) >= 0 {
+		return ErrPassword
+	}
+	if e := binary.Write(c.in, le, request{4, Tile{Page: int32(len(password))}}); e != nil {
+		return e
+	}
+	if _, e := io.WriteString(c.in, password); e != nil {
+		return e
+	}
+	if e := c.header(); e != nil {
+		return e
+	}
+	if c.Locked {
+		return ErrPassword
 	}
 	return nil
 }
