@@ -119,10 +119,21 @@ func (a *App) newMark() Bookmark {
 	return Bookmark{Page: p.Page, X: p.X, Y: p.Y}
 }
 
+// placed tells whether a mark has its place in this version of the paper:
+// not still sought from an earlier version's text, on a page it has. The
+// lists keep the others, to be removed.
+func (a *App) placed(b Bookmark) bool {
+	return !b.Moved && b.Page >= 0 && b.Page < len(a.l.sizes)
+}
+
 // goMark shows a mark: its line a quarter down the view, keeping the
 // sideways place; a mark without a line, its place at the top. push keeps
-// the way back.
-func (a *App) goMark(b Bookmark, push bool) {
+// the way back. A mark not placed in this version says so instead.
+func (a *App) goMark(b Bookmark, push bool) bool {
+	if !a.placed(b) {
+		a.msg = "Mark " + b.Key + " is not in this version"
+		return false
+	}
 	if push {
 		a.history = append(a.history, a.l.place(a.zoom))
 		a.future = nil
@@ -131,12 +142,13 @@ func (a *App) goMark(b Bookmark, push bool) {
 	p := pdf.Point{X: float32(b.X), Y: float32(b.Y)}
 	if !b.marksLine() {
 		a.l.anchor(b.Page, p, float64(a.l.width)/2, 0)
-		return
+		return true
 	}
 	pan := a.l.pan
 	a.l.anchor(b.Page, p, float64(a.l.width)/2, float64(a.l.height)/4)
 	a.l.pan = pan
 	a.l.clamp()
+	return true
 }
 
 // nextMark jumps count marks on (dir 1) or back (dir -1) from the line a
@@ -144,7 +156,7 @@ func (a *App) goMark(b Bookmark, push bool) {
 func (a *App) nextMark(dir, count int) {
 	var bs []Bookmark
 	for _, b := range a.listed() {
-		if !b.Moved {
+		if a.placed(b) {
 			bs = append(bs, b)
 		}
 	}

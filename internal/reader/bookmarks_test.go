@@ -5,6 +5,7 @@ import (
 
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/pdf"
 )
 
 // markApp shows four pages 800 high at 100% in a window 400 high, each with
@@ -266,5 +267,39 @@ func TestMarkBox(t *testing.T) {
 	a.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: 5, Y: 5})
 	if a.panel.kind != noPanel {
 		t.Fatal("a click outside left the list open")
+	}
+}
+
+// A mark from an earlier version that this one has no place for, not
+// found by its text or on a page it lacks, stays in the list to be removed;
+// jumps to it say so, and ] passes it by.
+func TestUnplacedMarks(t *testing.T) {
+	a := markApp(t)
+	at := func(page int, y float32, text, key string, moved bool) Bookmark {
+		q := pdf.Quad{UL: pdf.Point{X: 20, Y: y}, UR: pdf.Point{X: 200, Y: y}, LL: pdf.Point{X: 20, Y: y + 10}, LR: pdf.Point{X: 200, Y: y + 10}}
+		return Bookmark{Key: key, Page: page, X: 20, Y: float64(y), Line: q, Text: text, Moved: moved}
+	}
+	marks := []Bookmark{at(0, 20, "p1 first", "a", false), at(9, 100, "gone", "y", true), {Key: "z", Page: 9, Y: 300}}
+	a.saveBookmarks(func([]Bookmark) []Bookmark { return marks })
+	a.press("bj")
+	if a.msg != "Mark y is not in this version" || a.l.scroll != 0 {
+		t.Fatalf("j onto y: %q, scroll %v", a.msg, a.l.scroll)
+	}
+	if rows := a.rows(); rows[1].page != "p.?" || rows[2].page != "p.?" {
+		t.Fatalf("rows %+v", rows)
+	}
+	a.handle(typed(0xff0d, 0))
+	if a.panel.kind != bookmarkPanel {
+		t.Fatal("Return on an unplaced mark closed the list")
+	}
+	a.press("jd")
+	if len(a.record.Bookmarks) != 2 {
+		t.Fatalf("d left %+v", a.record.Bookmarks)
+	}
+	a.handle(typed(0xff1b, 0))
+	a.l.scroll = 0
+	a.press("]")
+	if a.msg != "No mark below" {
+		t.Fatalf("]: %q", a.msg)
 	}
 }

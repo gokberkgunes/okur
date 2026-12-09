@@ -54,7 +54,11 @@ func (a *App) rows() []row {
 		}
 	case bookmarkPanel:
 		for _, b := range a.listed() {
-			rows = append(rows, row{sign: b.Key, text: a.label(b), page: fmt.Sprint("p.", b.Page+1)})
+			page := fmt.Sprint("p.", b.Page+1)
+			if !a.placed(b) {
+				page = "p.?"
+			}
+			rows = append(rows, row{sign: b.Key, text: a.label(b), page: page})
 		}
 	}
 	return rows
@@ -232,8 +236,8 @@ func (a *App) openEntry() {
 		a.l.pan = pan
 		a.l.clamp()
 	case bookmarkPanel:
-		if bs := a.listed(); a.panel.at < len(bs) {
-			a.goMark(bs[a.panel.at], false)
+		if bs := a.listed(); a.panel.at < len(bs) && !a.goMark(bs[a.panel.at], false) {
+			return // the list stays, to remove the mark
 		}
 	}
 	a.closePanel()
