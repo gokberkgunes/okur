@@ -3,6 +3,7 @@ package reader
 import (
 	"math"
 	"okur/internal/pdf"
+	"strings"
 )
 
 type canvas struct {
@@ -138,4 +139,34 @@ func (c canvas) label(s string, x, y, scale int, color uint32) int {
 		x += 6 * scale
 	}
 	return x
+}
+
+// wrap breaks s into lines of at most cols characters, at spaces where it
+// can.
+func wrap(s string, cols int) []string {
+	var lines []string
+	line := []rune{}
+	for _, word := range strings.Fields(s) {
+		w := []rune(word)
+		if len(line) > 0 && len(line)+1+len(w) > cols {
+			lines = append(lines, string(line))
+			line = line[:0]
+		}
+		for len(w) > cols {
+			if len(line) > 0 {
+				lines = append(lines, string(line))
+				line = line[:0]
+			}
+			lines = append(lines, string(w[:cols]))
+			w = w[cols:]
+		}
+		if len(line) > 0 {
+			line = append(line, ' ')
+		}
+		line = append(line, w...)
+	}
+	if len(line) > 0 || len(lines) == 0 {
+		lines = append(lines, string(line))
+	}
+	return lines
 }

@@ -25,7 +25,7 @@ type Config struct {
 	Selection  uint32              // the selection's color
 	Search     uint32              // search matches' color
 	Background uint32              // around the pages
-	Bar, Text  uint32              // the status line and its text
+	Bar, Text  uint32              // the status line and notes, and their text
 	DarkPaper  uint32              // a dark page's paper
 	DarkInk    uint32              // a dark page's text
 	Keys       map[string][]string // each action's keys

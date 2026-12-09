@@ -27,7 +27,7 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Zoom and rotate | `=` or `+` zooms in, `-` zooms out. `s` fits width, `a` fits the current page, and `R` rotates clockwise. A number followed by Backspace or Ctrl+z sets a zoom percentage. Ctrl+wheel zooms around the pointer. |
 | Find text | `/` searches forward and `?` searches backward. Enter submits. `n/N` move forward/backward through matches. A query with a capital letter matches case. All matches are highlighted and counted. Escape clears them. |
 | Select and copy | Drag across text or double-click a word. Ctrl+c copies. Shift+drag selects a rectangular area. |
-| Highlight | `H` or middle-click saves the selection. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |
+| Highlight | `H` or middle-click saves the selection. A highlight with a note has a small square at its start; point at it to read the note. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |
 | Follow a link | Click an internal link to jump. Right-click it to preview the destination; Escape dismisses the preview. Point at a web link to see its address on the status line; click to open it in your browser. Only `http` and `https` links open. |
 | Window | F11 toggles fullscreen. Ctrl+r turns pages dark or light. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
 

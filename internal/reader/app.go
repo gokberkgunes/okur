@@ -293,6 +293,7 @@ func (a *App) draw(c canvas, dpi float64) {
 	}
 	body := canvas{c.pix[:c.w*h], c.w, h}
 	a.paintPages(body, &a.l, 0)
+	a.paintNote(body, ui)
 	if a.preview != nil {
 		start := h / 2
 		ph := h - start - 18*ui
@@ -496,5 +497,6 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 				}
 			}
 		}
+		a.paintNoteMarks(c, l, i, ui)
 	}
 }

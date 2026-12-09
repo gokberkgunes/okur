@@ -192,9 +192,6 @@ func (a *App) handle(e display.Event) {
 					a.selectedID = m.ID
 					a.note = m.Note
 					a.msg = "e note  c color  dh delete"
-					if m.Note != "" {
-						a.msg += "   " + m.Note
-					}
 				} else if l := a.linkAt(a.startPage, a.start); l != nil && l.Page >= 0 {
 					a.jump(int(l.Page), l.X, l.Y)
 				} else if l != nil {

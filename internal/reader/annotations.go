@@ -3,6 +3,7 @@ package reader
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"math"
 	"slices"
 
 	"okur/internal/pdf"
@@ -86,4 +87,87 @@ func (a *App) changeMark(key int) {
 // shorter wraps around.
 func (a *App) highlightColor(m Mark) uint32 {
 	return a.cfg.Highlights[max(0, m.Color)%len(a.cfg.Highlights)]
+}
+
+// screenBox is where quads of page lie in the view: x0, y0, x1, y1.
+func screenBox(l *layout, page int, quads []pdf.Quad) (x0, y0, x1, y1 float64) {
+	ox, oy := l.origin(page)
+	x0, y0, x1, y1 = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, q := range quads {
+		for _, p := range []pdf.Point{q.UL, q.UR, q.LL, q.LR} {
+			x, y := l.rotated(page, p)
+			x, y = x*l.scale+ox, y*l.scale+oy
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+		}
+	}
+	return
+}
+
+// paintNoteMarks marks each highlight on page that has a note with a small
+// square at its start.
+func (a *App) paintNoteMarks(c canvas, l *layout, page, ui int) {
+	for _, m := range a.record.Highlights {
+		if m.Page != page || m.Note == "" || len(m.Quads) == 0 {
+			continue
+		}
+		x0, y0, _, _ := screenBox(l, page, m.Quads[:1])
+		c.rect(int(x0)-3*ui, int(y0)-3*ui, 4*ui, 4*ui, 0xff000000|a.cfg.Bar)
+	}
+}
+
+// shownNote is the highlight whose note shows on the page: the selected one,
+// or else the one under the pointer. While a note is edited it shows even
+// empty.
+func (a *App) shownNote() (*Mark, string) {
+	if a.selectedID != "" {
+		first, last := a.l.pageAt(0), a.l.pageAt(float64(a.l.height-1))
+		for i := range a.record.Highlights {
+			m := &a.record.Highlights[i]
+			if m.ID == a.selectedID && m.Page >= first && m.Page <= last {
+				if a.editingNote {
+					return m, a.note + "_"
+				}
+				return m, m.Note
+			}
+		}
+		return nil, ""
+	}
+	if a.dragging || a.my >= float64(a.l.height) {
+		return nil, ""
+	}
+	page := a.l.pageAt(a.my)
+	if m := a.markAt(page, a.l.point(page, a.mx, a.my)); m != nil {
+		return m, m.Note
+	}
+	return nil, ""
+}
+
+// paintNote shows a highlight's note in a box under it, or over it when there
+// is no room below.
+func (a *App) paintNote(c canvas, ui int) {
+	m, note := a.shownNote()
+	if m == nil || note == "" {
+		return
+	}
+	cols := max(10, min(48, (c.w-16*ui)/(6*ui)))
+	lines := wrap(note, cols)
+	if len(lines) > 12 {
+		lines = append(lines[:11], "…")
+	}
+	wide := 0
+	for _, line := range lines {
+		wide = max(wide, len([]rune(line)))
+	}
+	pad, step := 6*ui, 12*ui
+	w, h := wide*6*ui-ui+2*pad, len(lines)*step-3*ui+2*pad
+	x0, y0, _, y1 := screenBox(&a.l, m.Page, m.Quads)
+	x := max(0, min(int(x0), c.w-w))
+	y := int(y1) + 4*ui
+	if y+h > c.h {
+		y = max(0, int(y0)-4*ui-h)
+	}
+	c.rect(x, y, w, h, 0xff000000|a.cfg.Bar)
+	for i, line := range lines {
+		c.label(line, x+pad, y+pad+i*step, ui, 0xff000000|a.cfg.Text)
+	}
 }
