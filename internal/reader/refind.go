@@ -30,17 +30,19 @@ func indexForm(text string) string {
 }
 
 // refindPage is the indexed page nearest m's old page whose text holds
-// m's, or -1.
+// m's, or -1. A shorter version may not have the old page: the search then
+// starts from its last.
 func (a *App) refindPage(m Mark) int {
 	want := indexForm(m.Text)
 	n := len(a.index.text)
-	if want == "" {
+	if want == "" || n == 0 {
 		return -1
 	}
+	from := max(0, min(m.Page, n-1))
 	for k := range 2 * n {
-		p := m.Page + (k+1)/2
+		p := from + (k+1)/2
 		if k%2 == 0 {
-			p = m.Page - k/2
+			p = from - k/2
 		}
 		if p >= 0 && p < n && strings.Contains(a.index.text[p], want) {
 			return p

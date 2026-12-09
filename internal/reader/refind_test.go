@@ -131,3 +131,23 @@ func TestRefindMarks(t *testing.T) {
 		t.Fatalf("message %q", a.msg)
 	}
 }
+
+// A much shorter version has no page near the old one: the text is sought
+// on every page, from the nearest.
+func TestRefindPageInShorterVersion(t *testing.T) {
+	a := searchApp("1", "2")
+	a.index.size(2)
+	a.index.text = []string{"p1 first", "p2 first"}
+	for _, c := range []struct{ old, want int }{{7, 0}, {2, 0}, {1, 0}, {0, 0}} {
+		if got := a.refindPage(Mark{Page: c.old, Text: "p1 first"}); got != c.want {
+			t.Errorf("old page %d: found on %d", c.old+1, got)
+		}
+	}
+	a.index.text = []string{"same", "same"}
+	if got := a.refindPage(Mark{Page: 9, Text: "same"}); got != 1 {
+		t.Errorf("text on both pages, old page 10: found on %d, want the nearer 2", got+1)
+	}
+	if got := a.refindPage(Mark{Page: 0, Text: "absent"}); got != -1 {
+		t.Errorf("absent text found on %d", got+1)
+	}
+}
