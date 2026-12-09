@@ -1,0 +1,378 @@
+// Package pdf transports bounded requests to the confined MuPDF process.
+package pdf
+
+/*
+#cgo pkg-config: mupdf
+#include <stdlib.h>
+#include "native.h"
+*/
+import "C"
+
+import (
+	"bufio"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"runtime"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+type Point struct{ X, Y float32 }
+type Size struct{ W, H float32 }
+type Quad struct{ UL, UR, LL, LR Point }
+type Glyph struct {
+	Quad       Quad
+	Code, Line int32
+}
+type Link struct {
+	X0, Y0, X1, Y1 float32
+	Page           int32
+	X, Y           float32
+}
+type Text struct {
+	Glyphs []Glyph
+	Links  []Link
+}
+
+// Tiles are full-width strips. Each tile replays the page's whole drawing, so
+// a few wide strips cost far less than many squares. A page wider than
+// MaxTileWidth is split into equal columns.
+const (
+	TileHeight   = 384
+	MaxTileWidth = 2048
+)
+const maxPages = 100000
+
+type Tile struct {
+	Page                 int32
+	Scale                float32
+	Rotation, X, Y, W, H int32
+}
+type request struct {
+	Op int32
+	Tile
+}
+
+var le = binary.LittleEndian
+
+func finite(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }
+func (t Tile) valid() bool {
+	return finite(t.Scale) && t.Scale > 0 && t.Scale <= 32 && t.Rotation >= 0 && t.Rotation < 4 && t.W > 0 && t.W <= MaxTileWidth && t.H > 0 && t.H <= TileHeight && t.X >= 0 && t.X <= 1<<27 && t.Y >= 0 && t.Y <= 1<<27
+}
+func (c Size) valid() bool {
+	return finite(c.W) && finite(c.H) && c.W > 0 && c.H > 0 && c.W <= 1e6 && c.H <= 1e6
+}
+func readCount(r io.Reader, limit int) (int, error) {
+	var n int32
+	if err := binary.Read(r, le, &n); err != nil {
+		return 0, err
+	}
+	if n < 0 || int(n) > limit {
+		return 0, errors.New("invalid worker response size")
+	}
+	return int(n), nil
+}
+func nativeError() error { return errors.New(C.GoString(C.pdf_error())) }
+func status(w io.Writer, err error) error {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+		if len(msg) > 1024 {
+			msg = msg[:1024]
+		}
+	}
+	if e := binary.Write(w, le, int32(len(msg))); e != nil {
+		return e
+	}
+	_, e := io.WriteString(w, msg)
+	return e
+}
+
+// PageError is a renderer-reported failure. The worker can still serve other pages.
+type PageError string
+
+func (e PageError) Error() string { return string(e) }
+
+func readStatus(r io.Reader) error {
+	n, e := readCount(r, 1024)
+	if e != nil || n == 0 {
+		return e
+	}
+	b := make([]byte, n)
+	if _, e = io.ReadFull(r, b); e != nil {
+		return e
+	}
+	return PageError(string(b))
+}
+func confineWorker() error {
+	// The Go runtime creates its epoll instance the first time a timer is armed.
+	// In the worker that is usually the background scavenger after heap churn,
+	// long after the filter would deny epoll_create1. Arm one before confining.
+	time.Sleep(time.Microsecond)
+	if rc := C.confine(); rc != 0 {
+		return fmt.Errorf("worker sandbox (Landlock TSYNC and seccomp required): %w", syscall.Errno(rc))
+	}
+	return nil
+}
+func Worker() error {
+	runtime.LockOSThread()
+	out := bufio.NewWriter(os.Stdout)
+	if err := confineWorker(); err != nil {
+		status(out, err)
+		out.Flush()
+		return err
+	}
+	n := int(C.pdf_start(3))
+	var err error
+	if n < 0 {
+		err = nativeError()
+	} else if n == 0 || n > maxPages {
+		err = errors.New("invalid page count")
+	}
+	var sizes []Size
+	if err == nil {
+		sizes = make([]Size, n)
+		for i := range sizes {
+			var w, h C.float
+			if C.pdf_size(C.int(i), &w, &h) < 0 {
+				err = nativeError()
+				break
+			}
+			sizes[i] = Size{float32(w), float32(h)}
+			if !sizes[i].valid() {
+				err = errors.New("invalid page dimensions")
+				break
+			}
+		}
+	}
+	if e := status(out, err); e != nil {
+		return e
+	}
+	if err != nil {
+		out.Flush()
+		return err
+	}
+	if err = binary.Write(out, le, int32(n)); err != nil {
+		return err
+	}
+	if err = binary.Write(out, le, sizes); err != nil {
+		return err
+	}
+	for {
+		if err = out.Flush(); err != nil {
+			return err
+		}
+		var q request
+		if err = binary.Read(os.Stdin, le, &q); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if q.Page < 0 || int(q.Page) >= n {
+			return errors.New("invalid page request")
+		}
+		switch q.Op {
+		case 1:
+			if !q.Tile.valid() {
+				return errors.New("invalid tile request")
+			}
+			data := make([]byte, 4*q.W*q.H)
+			rc := C.pdf_tile(C.int(q.Page), C.float(q.Scale), C.int(q.Rotation), C.int(q.X), C.int(q.Y), C.int(q.W), C.int(q.H), (*C.uchar)(unsafe.Pointer(&data[0])))
+			if rc < 0 {
+				err = status(out, nativeError())
+			} else if err = status(out, nil); err == nil {
+				_, err = out.Write(data)
+			}
+		case 2, 3:
+			err = writeText(out, int(q.Page), q.Op == 3)
+		default:
+			return errors.New("unknown worker request")
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+func writeText(out io.Writer, page int, search bool) error {
+	var t C.text_info
+	flag := 0
+	if search {
+		flag = 1
+	}
+	rc := C.pdf_text(C.int(page), C.int(flag), &t)
+	defer C.free(unsafe.Pointer(t.chars))
+	defer C.free(unsafe.Pointer(t.links))
+	if rc < 0 {
+		return status(out, nativeError())
+	}
+	if err := status(out, nil); err != nil {
+		return err
+	}
+	for _, section := range []struct {
+		n    int
+		ptr  unsafe.Pointer
+		size int
+	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}} {
+		if err := binary.Write(out, le, int32(section.n)); err != nil {
+			return err
+		}
+		if section.n != 0 {
+			if _, err := out.Write(unsafe.Slice((*byte)(section.ptr), section.size*section.n)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type Client struct {
+	Pages []Size
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	out   *bufio.Reader
+}
+
+func Open(f *os.File) (*Client, error) {
+	if rc := C.mark_close_on_exec(); rc != 0 {
+		return nil, fmt.Errorf("isolate worker descriptors: %w", syscall.Errno(rc))
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	// Each worker reads through its own open file: MuPDF seeks, and workers
+	// sharing one file offset would mix up each other's reads.
+	own, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	defer own.Close()
+	cmd := exec.Command(exe, "--worker")
+	cmd.ExtraFiles = []*os.File{own}
+	cmd.Env = []string{"GOMAXPROCS=1", "GODEBUG=asyncpreemptoff=1", "LC_ALL=C"}
+	// os/exec supplies /dev/null for stderr, so only the bounded protocol reaches the UI.
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		in.Close()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		in.Close()
+		output.Close()
+		return nil, err
+	}
+	c := &Client{cmd: cmd, in: in, out: bufio.NewReader(output)}
+	if err = c.header(); err != nil {
+		c.Close()
+		return nil, fmt.Errorf("open PDF: %w", err)
+	}
+	return c, nil
+}
+func (c *Client) header() error {
+	if e := readStatus(c.out); e != nil {
+		return e
+	}
+	n, e := readCount(c.out, maxPages)
+	if e != nil {
+		return e
+	}
+	if n == 0 {
+		return errors.New("empty document")
+	}
+	c.Pages = make([]Size, n)
+	if e = binary.Read(c.out, le, c.Pages); e != nil {
+		return e
+	}
+	for _, s := range c.Pages {
+		if !s.valid() {
+			return errors.New("invalid page bounds")
+		}
+	}
+	return nil
+}
+func (c *Client) Close() { c.cmd.Process.Kill(); c.in.Close(); c.cmd.Wait() }
+func (c *Client) send(q request) error {
+	if e := binary.Write(c.in, le, q); e != nil {
+		return e
+	}
+	return readStatus(c.out)
+}
+
+// Render returns a tile's pixels row by row, each 0xffRRGGBB: Wayland's
+// XRGB8888, so the window copies them as they are. The worker renders B, G,
+// R, A bytes with A at 255, which read as these words on the little-endian
+// machines the sandbox supports.
+func (c *Client) Render(t Tile) ([]uint32, error) {
+	if !t.valid() {
+		return nil, errors.New("invalid tile")
+	}
+	if e := c.send(request{1, t}); e != nil {
+		return nil, e
+	}
+	px := make([]uint32, t.W*t.H)
+	_, e := io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), 4*len(px)))
+	return px, e
+}
+
+// Text returns a page's glyphs and internal links.
+func (c *Client) Text(page int) (Text, error) { return c.text(2, page) }
+
+// Glyphs returns a page's glyphs for the search index. The worker does not
+// keep the page loaded for it.
+func (c *Client) Glyphs(page int) ([]Glyph, error) {
+	t, e := c.text(3, page)
+	return t.Glyphs, e
+}
+func (c *Client) text(op int32, page int) (Text, error) {
+	var t Text
+	if e := c.send(request{op, Tile{Page: int32(page)}}); e != nil {
+		return t, e
+	}
+	n, e := readCount(c.out, 131072)
+	if e != nil {
+		return t, e
+	}
+	// Glyphs arrive in their in-memory layout, as tiles do.
+	t.Glyphs = make([]Glyph, n)
+	if n > 0 {
+		if _, e = io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&t.Glyphs[0])), n*int(unsafe.Sizeof(Glyph{})))); e != nil {
+			return t, e
+		}
+	}
+	for _, g := range t.Glyphs {
+		for _, p := range []Point{g.Quad.UL, g.Quad.UR, g.Quad.LL, g.Quad.LR} {
+			if !finite(p.X) || !finite(p.Y) || math.Abs(float64(p.X)) > 1e7 || math.Abs(float64(p.Y)) > 1e7 {
+				return Text{}, errors.New("invalid glyph geometry")
+			}
+		}
+	}
+	n, e = readCount(c.out, 16384)
+	if e != nil {
+		return t, e
+	}
+	t.Links = make([]Link, n)
+	if e = binary.Read(c.out, le, t.Links); e != nil {
+		return t, e
+	}
+	for _, l := range t.Links {
+		if l.Page < 0 || int(l.Page) >= len(c.Pages) {
+			return Text{}, errors.New("invalid link page")
+		}
+		for _, v := range []float32{l.X0, l.Y0, l.X1, l.Y1, l.X, l.Y} {
+			if !finite(v) || math.Abs(float64(v)) > 1e7 {
+				return Text{}, errors.New("invalid link geometry")
+			}
+		}
+	}
+	return t, nil
+}

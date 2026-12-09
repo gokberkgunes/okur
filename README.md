@@ -1,0 +1,38 @@
+# okur
+
+A software-rendered PDF reader for Linux and native Wayland. MuPDF runs in a separate, sandboxed worker. The window uses Wayland shared memory and xkbcommon. The Go module uses the standard library.
+
+## Build and run
+
+Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, and libxkbcommon. The xdg-shell bindings are checked in. Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
+
+```sh
+make
+./okur paper.pdf
+make test
+make speed PDF=paper.pdf   # how fast pages appear
+sudo make install          # okur to /usr/local/bin, its man page, the config to ~/.config/okur
+```
+
+## Reading
+
+`man okur` has it all. Settings and keys live in `~/.config/okur/okur.conf`. `make install` writes it from [doc/okur.conf](doc/okur.conf), which lists every setting and key with its default. Edits count at the next key press. Okur can run independently of your Zathura and Sioyek installations.
+
+| Action | Default bindings |
+| --- | --- |
+| Scroll | `h/j/k/l` pan left/down/up/right. Left/Right also pan. `u/d` move a screen with 10% overlap. Shift+Space/Space move half a screen. Page Up/Down and Ctrl+u/d move a screen. |
+| Turn pages | `J`, `D`, or Down for next page. `K`, `U`, or Up for previous page. |
+| Jump | `gg` or Home for the start, `G` or End for the last page. A number followed by `gg`, `G`, or Enter jumps to that page. |
+| Jump history | Backspace, Ctrl+o, or Ctrl+Left goes back. Shift+Backspace, Ctrl+i, or Ctrl+Right goes forward. |
+| Zoom and rotate | `=` or `+` zooms in, `-` zooms out. `s` fits width, `a` fits the current page, and `R` rotates clockwise. A number followed by Backspace or Ctrl+z sets a zoom percentage. Ctrl+wheel zooms around the pointer. |
+| Find text | `/` searches forward and `?` searches backward. Enter submits. `n/N` move forward/backward through matches. A query with a capital letter matches case. All matches are highlighted and counted. Escape clears them. |
+| Select and copy | Drag across text or double-click a word. Ctrl+c copies. Shift+drag selects a rectangular area. |
+| Highlight | `H` or middle-click saves the selection. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |
+| Follow a reference | Click an internal PDF link. Right-click it to preview the destination. Escape dismisses the preview. |
+| Window | F11 toggles fullscreen. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
+
+The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Okur leaves the color-scheme shortcuts and commands for portals, bookmarks, and the outline available for future implementation.
+
+Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
+
+This first implementation supports unencrypted PDFs and internal document links. Outline and bookmark panels, password prompts, and exporting annotations into a PDF remain future work.

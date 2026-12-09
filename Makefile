@@ -1,0 +1,42 @@
+PREFIX = /usr/local
+BINDIR = $(PREFIX)/bin
+MANDIR = $(PREFIX)/share/man/man1
+GO = go
+# The config goes to whoever ran make, also under sudo.
+CONFUSER = $(or $(SUDO_USER),$(USER))
+CONFDIR = $(shell getent passwd $(CONFUSER) | cut -d: -f6)/.config/okur
+
+all: build
+
+# okur needs cgo: MuPDF, wayland-client and xkbcommon.
+build:
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags '-s -w' -o okur .
+
+test:
+	CGO_ENABLED=1 $(GO) vet ./...
+	CGO_ENABLED=1 $(GO) test ./...
+
+# How fast pages appear and search finds: make speed, or
+# make speed PDF="a.pdf b.pdf" WORKERS=2.
+speed:
+	CGO_ENABLED=1 OKUR_SPEED=1 OKUR_SPEED_PDF="$(abspath $(PDF))" OKUR_SPEED_WORKERS="$(WORKERS)" $(GO) test -count=1 -v -run 'TestSpeed$$' ./internal/reader/
+
+# install only copies. Build first with make.
+install:
+	@test -f okur || { echo "run make first" >&2; exit 1; }
+	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)
+	cp -f okur $(DESTDIR)$(BINDIR)/okur
+	chmod 755 $(DESTDIR)$(BINDIR)/okur
+	cp -f doc/okur.1 $(DESTDIR)$(MANDIR)/okur.1
+	chmod 644 $(DESTDIR)$(MANDIR)/okur.1
+	install -d -m 700 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) $(CONFDIR)
+	f=$(CONFDIR)/okur.conf; test -e $$f && f=$$f.new; \
+	install -m 600 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) doc/okur.conf $$f
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/okur $(DESTDIR)$(MANDIR)/okur.1
+
+clean:
+	rm -f okur
+
+.PHONY: all build test speed install uninstall clean

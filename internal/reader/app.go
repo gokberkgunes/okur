@@ -1,0 +1,459 @@
+package reader
+
+import (
+	"container/list"
+	"errors"
+	"fmt"
+	"math"
+	"okur/internal/config"
+	"okur/internal/display"
+	"okur/internal/pdf"
+	"os"
+	"slices"
+	"time"
+)
+
+type task struct {
+	tile  pdf.Tile
+	text  bool
+	index bool // glyphs for the search index, not kept in the cache
+}
+type result struct {
+	task   task
+	pixels []uint32 // 0xffRRGGBB
+	text   pdf.Text
+	err    error
+}
+type cached struct {
+	result result
+	bytes  int
+}
+type cache struct {
+	items map[task]*list.Element
+	lru   list.List
+	size  int
+	limit int
+}
+
+func (c *cache) get(k task) (result, bool) {
+	e := c.items[k]
+	if e == nil {
+		return result{}, false
+	}
+	c.lru.MoveToFront(e)
+	return e.Value.(cached).result, true
+}
+func (c *cache) has(k task) bool { return c.items[k] != nil }
+func (c *cache) add(r result) {
+	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*28 + 128
+	if c.items == nil {
+		c.items = make(map[task]*list.Element)
+	}
+	if e := c.items[r.task]; e != nil {
+		c.size -= e.Value.(cached).bytes
+		c.lru.Remove(e)
+	}
+	c.items[r.task] = c.lru.PushFront(cached{r, b})
+	c.size += b
+	for c.size > max(64<<20, c.limit) {
+		e := c.lru.Back()
+		v := e.Value.(cached)
+		delete(c.items, v.result.task)
+		c.size -= v.bytes
+		c.lru.Remove(e)
+	}
+}
+
+// view names a page in the main view (pane 0) or the reference preview (pane 1).
+type view struct{ pane, page int }
+
+type App struct {
+	win                         *display.Window
+	store                       Store
+	record                      Record
+	l                           layout
+	zoom                        float64
+	rotation                    int
+	ready, dirty, quit, refresh bool
+	cache                       cache
+	render                      *renderer
+	plan                        [6][]task    // visible tiles, their text, near pages, behind, near text, index
+	planned                     map[task]int // each planned task's priority
+	wholePage                   int          // pixels of a page prefetched whole
+	shown, wasShown             map[view]bool
+	shownScroll, shownScale     float64
+	shownRotation               int
+	waiting, partial            int // main-view pages not yet whole, last frame
+	workerErr                   error
+	selection                   []Mark
+	dragging, moved             bool
+	startPage                   int
+	start                       pdf.Point
+	mx, my, downX, downY        float64
+	lastClick                   time.Time
+	lastX, lastY                float64
+	area                        bool
+	preview                     *pdf.Link
+	history, future             []Place
+	prefix                      string
+	hideStatus, reverseQuery    bool
+	msg                         string
+	digits                      string
+	selectedID, note            string
+	editingNote                 bool
+	query                       string
+	editing                     bool
+	index                       index
+	found                       finder
+	cfg                         config.Config
+	keys                        keymap
+	cfgPath                     string
+	cfgSeen                     time.Time // the config file's time when last read
+}
+
+func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {
+	a := &App{store: store, record: record, dirty: true, render: newRenderer(), planned: make(map[task]int), shown: make(map[view]bool), wasShown: make(map[view]bool)}
+	a.useConfig(cfg)
+	a.hideStatus = !cfg.StatusBar
+	a.l.sizes = pages
+	a.zoom = record.Place.Zoom
+	a.rotation = record.Place.Rotation
+	if a.zoom < 0 || a.zoom > 32 || math.IsNaN(a.zoom) {
+		a.zoom = 0
+	}
+	a.rotation = (a.rotation%4 + 4) % 4
+	return a
+}
+
+// Run shows the document. client is its first worker; open starts more. cfg
+// was read from cfgPath, which Run reads again when it changes.
+func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, error), store Store, record Record, cfg config.Config, cfgPath string) error {
+	a := newApp(client.Pages, store, record, cfg)
+	a.win = win
+	a.cfgPath = cfgPath
+	if info, err := os.Stat(cfgPath); err == nil {
+		a.cfgSeen = info.ModTime()
+	}
+	defer a.render.start(client, func() (worker, error) { return open() }, cfg.Workers, win.Wake)()
+	for !a.quit {
+		events, open, err := win.Poll()
+		if err != nil {
+			return err
+		}
+		if !open {
+			break
+		}
+		a.collect()
+		for _, e := range events {
+			a.handle(e)
+		}
+		if a.dirty {
+			pixels, w, h, d := win.Pixels()
+			if pixels != nil {
+				a.draw(canvas{pixels, w, h}, d)
+				win.Present()
+				a.dirty = a.refresh
+				a.refresh = false
+			}
+		}
+	}
+	if a.ready {
+		_, err := store.Save(a.l.place(a.zoom), nil)
+		return err
+	}
+	return nil
+}
+func (a *App) collect() {
+	for _, r := range a.render.collect() {
+		page := int(r.task.tile.Page)
+		var pageErr pdf.PageError
+		switch {
+		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
+			a.indexPage(page, r.text.Glyphs) // redraws only for a search
+			continue
+		case errors.As(r.err, &pageErr):
+			a.cache.add(r)
+			a.msg = fmt.Sprintf("Page %d: %v", page+1, r.err)
+			if r.task.text {
+				a.indexPage(page, nil)
+			}
+		case r.err != nil:
+			if a.workerErr == nil {
+				a.workerErr = r.err
+				a.msg = "Worker: " + r.err.Error()
+			}
+		default:
+			a.cache.add(r)
+			if r.task.text {
+				a.indexPage(page, r.text.Glyphs)
+			}
+		}
+		a.dirty = true
+	}
+}
+func textTask(page int) task { return task{text: true, tile: pdf.Tile{Page: int32(page)}} }
+
+// request adds missing work to this frame's plan, or moves planned work
+// earlier. Lower priorities run first.
+func (a *App) request(t task, priority int) {
+	if a.cache.has(t) {
+		return
+	}
+	if p, ok := a.planned[t]; ok {
+		if p <= priority {
+			return
+		}
+		a.plan[p] = slices.DeleteFunc(a.plan[p], func(u task) bool { return u == t })
+	}
+	a.planned[t] = priority
+	a.plan[priority] = append(a.plan[priority], t)
+}
+func (a *App) beginPlan() {
+	for i := range a.plan {
+		a.plan[i] = a.plan[i][:0]
+	}
+	clear(a.planned)
+	a.waiting, a.partial = 0, 0
+	a.wasShown, a.shown = a.shown, a.wasShown
+	clear(a.shown)
+	// Only scrolling may show a page in part, as it reveals new rows. After a
+	// jump of half a screen or more (J, K, d, Space, G, a link) pages appear
+	// whole.
+	leap := math.Abs(a.l.scroll-a.shownScroll) >= float64(a.l.height)/2
+	if leap || a.l.scale != a.shownScale || a.l.rotation != a.shownRotation {
+		clear(a.wasShown)
+	}
+	a.shownScroll, a.shownScale, a.shownRotation = a.l.scroll, a.l.scale, a.l.rotation
+}
+
+// prefetchPage requests a page the reader is on or may move to. A page of up
+// to a.wholePage pixels is rendered whole, as Zathura does, so J, K, d and
+// Space land on finished pages. Of a larger page only rows [y0, y1) are, the
+// part a move would show.
+func (a *App) prefetchPage(page, y0, y1, priority int) {
+	if page < 0 || page >= len(a.l.sizes) {
+		return
+	}
+	ox, _, w, h := a.l.frame(page)
+	x0, x1 := -ox, a.l.width-ox
+	if w*h <= a.wholePage {
+		x0, y0, x1, y1 = 0, 0, w, h
+	}
+	for _, k := range a.tilesIn(&a.l, page, x0, y0, x1, y1) {
+		a.request(k, priority)
+	}
+}
+func (a *App) text(page int) (pdf.Text, bool) {
+	v, ok := a.cache.get(textTask(page))
+	return v.text, ok
+}
+func (a *App) restore(p Place) {
+	page := max(0, min(p.Page, len(a.l.sizes)-1))
+	a.l.anchor(page, pdf.Point{X: float32(p.X), Y: float32(p.Y)}, float64(a.l.width)/2, 0)
+}
+func (a *App) draw(c canvas, dpi int) {
+	bar := 21 * dpi
+	if a.hideStatus && !a.editing && !a.editingNote {
+		bar = 0
+	}
+	h := max(1, c.h-bar)
+	if !a.ready || a.l.width != c.w || a.l.height != h || a.l.dpi != dpi {
+		p := a.record.Place
+		if a.ready {
+			p = a.l.place(a.zoom)
+		}
+		a.l.rebuild(c.w, h, dpi, a.zoom, a.rotation)
+		a.ready = true
+		if p.Zoom != 0 || p.X != 0 || p.Y != 0 || p.Page != 0 {
+			a.restore(p)
+		}
+	}
+	// Keep up to four pages whole, two and a half screens each, as prefetched.
+	a.wholePage = 5 * c.w * h / 2
+	a.cache.limit = 12*len(c.pix)*4 + 32<<20
+	a.showHit() // it may scroll, which beginPlan must see
+	a.beginPlan()
+	if a.found.show {
+		a.request(textTask(a.found.page), 0)
+	}
+	body := canvas{c.pix[:c.w*h], c.w, h}
+	a.paintPages(body, &a.l, 0)
+	if a.preview != nil {
+		start := h / 2
+		ph := h - start - 18*dpi
+		if ph > 0 {
+			pane := canvas{c.pix[(start+18*dpi)*c.w : c.w*h], c.w, ph}
+			l := layout{sizes: a.l.sizes}
+			l.rebuild(c.w, ph, dpi, a.zoom, a.rotation)
+			dest := int(a.preview.Page)
+			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
+			a.paintPages(pane, &l, 1)
+			c.rect(0, start, c.w, 18*dpi, 0xff28443f)
+			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*dpi, start+5*dpi, dpi)
+		}
+	}
+	page := a.l.pageAt(0)
+	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/float64(dpi)*100)))
+	switch {
+	case a.editingNote:
+		status += "    NOTE: " + a.note
+	case a.editing:
+		if a.reverseQuery {
+			status += "    ?" + a.query
+		} else {
+			status += "    /" + a.query
+		}
+	case a.prefix != "":
+		status += "    " + a.digits + a.prefix
+	case a.msg != "":
+		status += "    " + a.msg
+	case a.found.query != "":
+		status += "    " + a.found.status(a.index.left > 0)
+	case a.digits != "":
+		status += "    GO TO " + a.digits
+	case a.zoom == 0:
+		status += "    FIT WIDTH"
+	}
+	c.rect(0, h, c.w, c.h-h, 0xff242929)
+	c.label(status, 8*dpi, h+6*dpi, dpi)
+	// Then the visible pages, the next page and the previous one, and their text.
+	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
+	for i := first; i <= last; i++ {
+		_, oy, _, _ := a.l.frame(i)
+		a.prefetchPage(i, -h/2-oy, 2*h-oy, 2)
+	}
+	a.prefetchPage(last+1, 0, h, 2)
+	a.prefetchPage(first-1, 0, h, 3)
+	for _, i := range []int{last + 1, first - 1} {
+		if i >= 0 && i < len(a.l.sizes) {
+			a.request(textTask(i), 4)
+		}
+	}
+	a.planIndex(first)
+	if a.workerErr == nil {
+		a.render.plan(slices.Concat(a.plan[:]...))
+	}
+}
+
+// columnWidth splits a page w pixels wide into equal columns no wider than pdf.MaxTileWidth.
+func columnWidth(w int) int {
+	n := max(1, (w+pdf.MaxTileWidth-1)/pdf.MaxTileWidth)
+	return (w + n - 1) / n
+}
+func (a *App) tileAt(l *layout, page, x, y int) task {
+	_, _, w, h := l.frame(page)
+	return task{tile: pdf.Tile{Page: int32(page), Scale: float32(l.scale), Rotation: int32(l.rotation), X: int32(x), Y: int32(y), W: int32(min(columnWidth(w), w-x)), H: int32(min(pdf.TileHeight, h-y))}}
+}
+
+// paintFallback draws a page from tiles cached at another zoom while the
+// current zoom renders. It uses the zoom that covers most of the visible page.
+func (a *App) paintFallback(c canvas, l *layout, page int) {
+	ox, oy, w, h := l.frame(page)
+	clip := [4]int{max(0, ox), max(0, oy), min(c.w, ox+w), min(c.h, oy+h)}
+	usable := func(k task, e *list.Element) bool {
+		t := k.tile
+		return !k.text && int(t.Page) == page && int(t.Rotation) == l.rotation && t.Scale != float32(l.scale) && e.Value.(cached).result.err == nil
+	}
+	cover := make(map[float32]int)
+	for k, e := range a.cache.items {
+		if usable(k, e) {
+			x0, y0, x1, y1 := scaledBounds(k.tile, l.scale, ox, oy, clip)
+			cover[k.tile.Scale] += max(0, x1-x0) * max(0, y1-y0)
+		}
+	}
+	best, most := float32(0), 0
+	for s, n := range cover {
+		if n > most || n == most && s > best {
+			best, most = s, n
+		}
+	}
+	if most == 0 {
+		return
+	}
+	for k, e := range a.cache.items {
+		if usable(k, e) && k.tile.Scale == best {
+			c.scaled(k.tile, e.Value.(cached).result.pixels, l.scale, ox, oy, clip)
+		}
+	}
+}
+
+// tilesIn lists a page's tiles that overlap its pixels [x0, x1) × [y0, y1).
+func (a *App) tilesIn(l *layout, page, x0, y0, x1, y1 int) []task {
+	_, _, w, h := l.frame(page)
+	cw := columnWidth(w)
+	var keys []task
+	for y := max(0, y0) / pdf.TileHeight * pdf.TileHeight; y < min(h, y1); y += pdf.TileHeight {
+		for x := max(0, x0) / cw * cw; x < min(w, x1); x += cw {
+			keys = append(keys, a.tileAt(l, page, x, y))
+		}
+	}
+	return keys
+}
+
+// tiles lists a page's tiles that overlap view rows [top, bottom) and columns [0, width).
+func (a *App) tiles(l *layout, page, top, bottom, width int) []task {
+	ox, oy, _, _ := l.frame(page)
+	return a.tilesIn(l, page, -ox, top-oy, width-ox, bottom-oy)
+}
+func (a *App) paintPages(c canvas, l *layout, pane int) {
+	c.rect(0, 0, c.w, c.h, 0xff303536)
+	for i := l.pageAt(0); i < len(l.sizes); i++ {
+		ox, oy, w, h := l.frame(i)
+		if oy >= c.h {
+			break
+		}
+		keys := a.tiles(l, i, 0, c.h, c.w)
+		complete := true
+		for _, k := range keys {
+			if !a.cache.has(k) {
+				complete = false
+				a.request(k, 0)
+			}
+		}
+		// A page appears only once its visible tiles are all rendered. Until then
+		// it shows an earlier rendering at another zoom, rescaled. A page already
+		// on screen keeps drawing as scrolling reveals new tiles.
+		if !complete {
+			c.rect(ox, oy, w, h, 0xffffffff) // blank paper until the page is drawn
+			a.paintFallback(c, l, i)
+			if pane == 0 && a.wasShown[view{pane, i}] {
+				a.partial++
+			} else if pane == 0 {
+				a.waiting++
+			}
+		}
+		if v := (view{pane, i}); complete || a.wasShown[v] {
+			a.shown[v] = true
+			for _, k := range keys {
+				r, ok := a.cache.get(k)
+				x, y := ox+int(k.tile.X), oy+int(k.tile.Y)
+				switch {
+				case !ok:
+				case r.err == nil:
+					c.tile(k.tile, r.pixels, x, y)
+				default:
+					c.rect(x, y, int(k.tile.W), int(k.tile.H), 0xff645454)
+					c.label("Render error", x+8, y+8, l.dpi)
+				}
+			}
+		}
+		if _, ok := a.text(i); !ok {
+			a.request(textTask(i), 1)
+		}
+		for _, m := range a.record.Highlights {
+			if m.Page == i {
+				for _, q := range m.Quads {
+					c.overlay(l, i, q, m.Color)
+				}
+			}
+		}
+		a.paintHits(c, l, i)
+		for _, m := range a.selection {
+			if m.Page == i {
+				for _, q := range m.Quads {
+					c.overlay(l, i, q, -1)
+				}
+			}
+		}
+	}
+}

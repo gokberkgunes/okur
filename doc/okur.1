@@ -1,0 +1,204 @@
+.TH OKUR 1 2026-12-08 okur "User Commands"
+.SH NAME
+okur \- read papers, a blend of zathura and sioyek
+.SH SYNOPSIS
+.B okur
+.I FILE.pdf
+.SH DESCRIPTION
+.B okur
+shows a PDF in a Wayland window, one page under the next.
+Keys are zathura's where zathura and sioyek disagree;
+.B BackSpace
+goes back, as in sioyek.
+Pages appear whole, never tile by tile.
+.PP
+MuPDF reads the PDF in worker processes, two by default, sandboxed with
+Landlock and seccomp: they can read only this PDF, cannot open files, connect anywhere
+or start programs.
+okur stops if the kernel cannot sandbox them.
+.PP
+okur opens where you left the paper, at the same zoom.
+Highlights and the place you are at are kept by the PDF's content, so a
+renamed paper keeps them.
+The PDF itself is never written.
+.SH KEYS
+The defaults; the config changes them (see
+.BR FILES ).
+.TP
+.B j k h l
+scroll down, up, left, right by
+.BR scroll_step .
+.TP
+.B d u ctrl-d ctrl-u
+a screen down, up, with 10% overlap.
+.TP
+.B space shift-space
+half a screen down, up.
+.TP
+.B J K
+next, previous page.
+.TP
+.B gg G
+first, last page.
+A number before
+.BR gg ,
+.B G
+or
+.B enter
+goes to that page:
+.B 12G
+.TP
+.B backspace ctrl-o
+back where you jumped from.
+.B shift-backspace ctrl-i
+forward again.
+.TP
+.B + = -
+zoom in, out by
+.BR zoom_step .
+.B ctrl-wheel
+zooms around the pointer.
+A number, then
+.B backspace
+or
+.BR ctrl-z ,
+zooms to that percent.
+.TP
+.B s a
+fit width, fit the page.
+.TP
+.B R
+rotate.
+.TP
+.B / ?
+find forward, backward;
+.B enter
+searches.
+.B n N
+next, previous match.
+.B esc
+clears.
+See
+.BR SEARCH .
+.TP
+.B H
+highlight the selection.
+Middle-click does too.
+.TP
+.B ctrl-c
+copy the selection.
+.TP
+.B B
+status line on or off.
+.TP
+.B F11
+fullscreen.
+.TP
+.B q
+quit.
+.SH MOUSE
+.TP
+.B drag
+select text.
+.B double-click
+selects a word,
+.B shift-drag
+an area, for scanned pages.
+.TP
+.B click
+on a link follows it.
+.B right-click
+on a link shows where it goes in the lower half;
+.B esc
+closes it.
+.TP
+.B click
+on a highlight selects it: then
+.B e
+edits its note,
+.B enter
+saves the note,
+.B c
+changes its color,
+.B dh
+or
+.B delete
+removes it.
+.SH SEARCH
+After the pages in view are drawn, okur reads the text of every page in
+the background, as sioyek does.
+A search then finds every match at once: the status line counts them,
+.IR "MATCH 3 OF 41" ,
+and every match on screen is tinted.
+The current one is the selection, so
+.B H
+highlights it.
+.PP
+A query with a capital letter matches case; others ignore it.
+A word broken across lines with a hyphen matches whole, and a phrase
+matches across lines.
+A search right after opening waits for the pages before its match;
+.I +
+after the count means pages are still being read.
+.SH FILES
+.TP
+.I ~/.config/okur/okur.conf
+the config.
+.B make install
+writes it, or
+.I okur.conf.new
+if there is one.
+It is read again when it changes, at the next key.
+A bad line stops okur at start:
+.IR "bad config line 3: zoom_step" .
+A bad edit while okur runs keeps the last good config and shows the error.
+.TP
+.I ~/.local/state/okur/
+where you are in each paper, and its highlights, by the PDF's SHA-256.
+.PP
+Settings:
+.TP
+.B statusbar = true
+the status line: page, zoom, messages.
+.TP
+.B scroll_step = 128
+how far
+.B h j k l
+move, in screen pixels.
+.TP
+.B zoom_step = 20
+how much
+.B + -
+zoom, in percent.
+.TP
+.B workers = 2
+processes rendering pages at once, 1 to 4.
+More: faster far jumps and zoom, more CPU.
+Counts at the next start.
+.TP
+.B [keys]
+last: an action, then its keys:
+.BR "next_page = J D Down" .
+A line replaces that action's keys; an action left out keeps its own;
+.B "quit ="
+with nothing after unbinds it.
+Case matters:
+.B G
+is shift-g.
+Names:
+.B Space Return BackSpace Delete Home End Left Right Up Down PageUp PageDown F11
+with
+.B Ctrl+
+or
+.B Shift+
+in front.
+.B g,g
+is g twice.
+A key may do one thing: a key bound twice is an error.
+The config
+.B make install
+writes lists every action with its keys.
+.SH SEE ALSO
+.BR zathura (1),
+.BR sioyek (1),
+.BR raf (1)

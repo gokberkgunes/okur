@@ -1,0 +1,239 @@
+package reader
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"okur/internal/config"
+	"okur/internal/display"
+)
+
+// keymap finds the action for a key or a two-key sequence. A key that starts
+// a sequence waits for the next one; if only delete_highlight's sequences
+// start with it, it waits only while a highlight is selected.
+type keymap struct {
+	actions  map[string]string
+	prefixes map[string]bool // first key of a sequence: true if it waits only on a highlight
+}
+
+func newKeymap(keys map[string][]string) keymap {
+	km := keymap{make(map[string]string), make(map[string]bool)}
+	for action, list := range keys {
+		for _, key := range list {
+			km.actions[key] = action
+			if first, _, sequence := strings.Cut(key, ","); sequence {
+				previous, seen := km.prefixes[first]
+				km.prefixes[first] = action == "delete_highlight" && (!seen || previous)
+			}
+		}
+	}
+	return km
+}
+func (a *App) useConfig(c config.Config) {
+	a.cfg, a.keys = c, newKeymap(c.Keys)
+}
+
+// reload reads the config again when its file changed, so edits count at
+// once. A bad file keeps the last good config and shows the error.
+func (a *App) reload() {
+	if a.cfgPath == "" {
+		return
+	}
+	var changed time.Time
+	if info, err := os.Stat(a.cfgPath); err == nil {
+		changed = info.ModTime()
+	}
+	if changed.Equal(a.cfgSeen) {
+		return
+	}
+	a.cfgSeen = changed
+	c, err := config.Load(a.cfgPath)
+	if err != nil {
+		a.msg = err.Error()
+		return
+	}
+	if c.StatusBar != a.cfg.StatusBar {
+		a.hideStatus = !c.StatusBar
+	}
+	a.useConfig(c)
+}
+
+var specialKeys = map[int]string{0x20: "Space", 0xff08: "BackSpace", 0xff0d: "Return", 0xffff: "Delete", 0xff50: "Home", 0xff51: "Left", 0xff52: "Up", 0xff53: "Right", 0xff54: "Down", 0xff55: "PageUp", 0xff56: "PageDown", 0xff57: "End", 0xffc8: "F11"}
+
+func keyName(e display.Event) string {
+	if e.Mods&^3 != 0 {
+		return ""
+	}
+	name, special := specialKeys[e.Key]
+	if !special {
+		if e.Key < 33 || e.Key > 126 {
+			return ""
+		}
+		name = string(rune(e.Key))
+	}
+	// XKB already gives us the shifted printable symbol (R, +, ?, etc.).
+	if special && e.Mods&2 != 0 {
+		name = "Shift+" + name
+	}
+	if e.Mods&1 != 0 {
+		name = "Ctrl+" + name
+	}
+	return name
+}
+func (a *App) goPage(page int) {
+	page = max(0, min(page, len(a.l.sizes)-1))
+	a.history = append(a.history, a.l.place(a.zoom))
+	a.future = nil
+	a.l.scroll = a.l.tops[page]
+	a.l.clamp()
+	a.preview = nil
+}
+func (a *App) visit(from, to *[]Place) {
+	if len(*from) == 0 {
+		return
+	}
+	*to = append(*to, a.l.place(a.zoom))
+	last := len(*from) - 1
+	p := (*from)[last]
+	*from = (*from)[:last]
+	a.zoom, a.rotation = p.Zoom, p.Rotation
+	a.l.rebuild(a.l.width, a.l.height, a.l.dpi, a.zoom, a.rotation)
+	a.restore(p)
+	a.preview = nil
+}
+func (a *App) normalKey(e display.Event) {
+	key := keyName(e)
+	if key == "" {
+		return
+	} // modifier key presses also arrive separately
+	if a.prefix != "" {
+		seq := a.prefix + "," + key
+		a.prefix = ""
+		if a.keys.actions[seq] != "" {
+			key = seq
+		} else {
+			a.digits = ""
+		}
+	}
+	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+		if len(a.digits) < 6 {
+			a.digits += key
+		}
+		return
+	}
+	if needsMark, prefix := a.keys.prefixes[key]; prefix && (!needsMark || a.selectedID != "") {
+		a.prefix = key
+		return
+	}
+	count, _ := strconv.Atoi(a.digits)
+	numbered := a.digits != ""
+	a.digits = ""
+	action := a.keys.actions[key]
+	if key == "BackSpace" && numbered {
+		action = "zoom_percent"
+	}
+	step := float64(a.cfg.ScrollStep * a.l.dpi)
+	screen := float64(a.l.height)
+	page := a.l.pageAt(0)
+	switch action {
+	case "quit":
+		a.quit = true
+	case "pan_left":
+		a.l.pan -= step
+	case "pan_right":
+		a.l.pan += step
+	case "scroll_up":
+		a.l.scroll -= step
+	case "scroll_down":
+		a.l.scroll += step
+	case "screen_up":
+		a.l.scroll -= .9 * screen
+	case "screen_down":
+		a.l.scroll += .9 * screen
+	case "half_up":
+		a.l.scroll -= screen / 2
+	case "half_down":
+		a.l.scroll += screen / 2
+	case "next_page":
+		a.goPage(page + max(1, count))
+	case "previous_page":
+		a.goPage(page - max(1, count))
+	case "first_page", "last_page", "numbered_page":
+		if numbered {
+			a.goPage(count - 1)
+		} else if action == "first_page" {
+			a.goPage(0)
+		} else if action == "last_page" {
+			a.goPage(len(a.l.sizes) - 1)
+		}
+	case "back":
+		a.visit(&a.history, &a.future)
+	case "forward":
+		a.visit(&a.future, &a.history)
+	case "zoom_in", "zoom_out":
+		factor := 1 + float64(a.cfg.ZoomStep)/100
+		if action == "zoom_out" {
+			factor = 1 / factor
+		}
+		a.setView(a.l.scale/float64(a.l.dpi)*factor, a.rotation, e.X, e.Y)
+	case "zoom_percent":
+		if !numbered {
+			count = 100
+		}
+		a.setView(float64(max(count, 1))/100, a.rotation, e.X, e.Y)
+	case "fit_width":
+		a.setView(0, a.rotation, float64(a.l.width)/2, 0)
+	case "fit_page":
+		w, h := a.l.dimensions(page)
+		dpi := float64(a.l.dpi)
+		scale := math.Min(float64(max(1, a.l.width-24*a.l.dpi))/w, screen/h)
+		a.setView(scale/dpi, a.rotation, float64(a.l.width)/2, 0)
+		a.l.scroll = a.l.tops[page]
+		a.l.pan = 0
+	case "rotate":
+		a.setView(a.zoom, (a.rotation+1)%4, float64(a.l.width)/2, screen/2)
+	case "toggle_statusbar":
+		a.hideStatus = !a.hideStatus
+	case "toggle_fullscreen":
+		a.win.ToggleFullscreen()
+	case "find_forward", "find_backward":
+		a.query = ""
+		a.editing = true
+		a.reverseQuery = action == "find_backward"
+	case "next_match":
+		a.next(1)
+	case "previous_match":
+		a.next(-1)
+	case "highlight":
+		a.saveMark()
+	case "delete_highlight":
+		if a.selectedID != "" {
+			a.changeMark('d')
+		}
+	case "cycle_color":
+		if a.selectedID != "" {
+			a.changeMark('c')
+		}
+	case "edit_note":
+		if a.selectedID != "" {
+			a.editingNote = true
+		}
+	case "copy":
+		var parts []string
+		for _, m := range a.selection {
+			parts = append(parts, m.Text)
+		}
+		if len(parts) > 0 && a.win.Copy(strings.Join(parts, "\n")) {
+			a.msg = "Copied"
+		}
+	case "":
+		return
+	default:
+		panic(fmt.Sprintf("unknown okur action %q", action))
+	}
+	a.l.clamp()
+}

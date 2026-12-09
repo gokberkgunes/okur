@@ -1,0 +1,218 @@
+package reader
+
+import (
+	"okur/internal/config"
+	"okur/internal/display"
+	"okur/internal/pdf"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+)
+
+// flatSource renders every tile in one gray whose shade encodes the zoom.
+type flatSource struct{ renders map[pdf.Tile]int }
+
+func shade(scale float32) uint32 { return uint32(scale * 100) }
+func (s flatSource) Render(t pdf.Tile) ([]uint32, error) {
+	s.renders[t]++
+	px := make([]uint32, t.W*t.H)
+	for i := range px {
+		px[i] = 0xff000000 | shade(t.Scale)*0x010101
+	}
+	return px, nil
+}
+func (flatSource) Text(int) (pdf.Text, error)      { return pdf.Text{}, nil }
+func (flatSource) Glyphs(int) ([]pdf.Glyph, error) { return nil, nil }
+
+// visiblePixels counts, on each visible page, pixels in the gray of a zoom.
+func visiblePixels(a *App, c canvas, scale float32) (match, total []int) {
+	want := 0xff000000 | shade(scale)*0x010101
+	for i := a.l.pageAt(0); i < len(a.l.sizes); i++ {
+		ox, oy, w, h := a.l.frame(i)
+		if oy >= a.l.height {
+			break
+		}
+		m, n := 0, 0
+		for y := max(0, oy); y < min(a.l.height, oy+h); y++ {
+			for x := max(0, ox); x < min(c.w, ox+w); x++ {
+				n++
+				if c.pix[y*c.w+x] == want {
+					m++
+				}
+			}
+		}
+		match, total = append(match, m), append(total, n)
+	}
+	return
+}
+
+// settle runs the worker one task per frame, the slowest the display can make
+// it, and checks every frame for a page drawn only in part at the current zoom.
+func settle(t *testing.T, a *App, c canvas, src flatSource) {
+	t.Helper()
+	for range 1000 {
+		a.draw(c, 1)
+		match, total := visiblePixels(a, c, float32(a.l.scale))
+		for i := range match {
+			if match[i] != 0 && match[i] != total[i] {
+				t.Fatalf("page drawn in part: %d of %d pixels", match[i], total[i])
+			}
+		}
+		next, ok := a.render.take(-1)
+		if !ok {
+			return
+		}
+		a.render.finish(perform(src, next))
+		a.collect()
+	}
+	t.Fatal("rendering did not settle")
+}
+func TestPagesAppearWhole(t *testing.T) {
+	src := flatSource{make(map[pdf.Tile]int)}
+	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{Place: Place{Zoom: 1}}, config.Default())
+	c := canvas{make([]uint32, 900*720), 900, 720}
+	settle(t, a, c, src)
+	if match, total := visiblePixels(a, c, 1); match[0] == 0 || match[0] != total[0] {
+		t.Fatalf("first page not rendered: %d of %d pixels", match[0], total[0])
+	}
+	a.setView(1.5, 0, 450, 300)
+	a.draw(c, 1)
+	if match, _ := visiblePixels(a, c, 1); match[0] == 0 {
+		t.Fatal("zoom showed a blank page instead of the earlier rendering")
+	}
+	settle(t, a, c, src)
+	if match, total := visiblePixels(a, c, 1.5); match[0] == 0 || match[0] != total[0] {
+		t.Fatalf("zoomed page not rendered: %d of %d pixels", match[0], total[0])
+	}
+	a.l.scroll += 600
+	a.l.clamp()
+	a.draw(c, 1)
+	if len(a.plan[0]) != 0 {
+		t.Fatalf("scrolling revealed %d unrendered tiles", len(a.plan[0]))
+	}
+	for tile, n := range src.renders {
+		if n > 1 {
+			t.Fatalf("tile %+v rendered %d times", tile, n)
+		}
+	}
+}
+
+// J onto a page that peeked in at the bottom, before its prefetch is done:
+// the page must appear whole, not as the strip that was on screen plus blank.
+func TestJumpShowsPagesWhole(t *testing.T) {
+	src := flatSource{make(map[pdf.Tile]int)}
+	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{Place: Place{Zoom: 1}}, config.Default())
+	c := canvas{make([]uint32, 900*1000), 900, 1000}
+	for a.draw(c, 1); a.waiting+a.partial > 0; a.draw(c, 1) {
+		next, _ := a.render.take(-1)
+		a.render.finish(perform(src, next))
+		a.collect()
+	}
+	if a.l.pageAt(float64(a.l.height-1)) != 1 {
+		t.Fatal("the second page does not peek in")
+	}
+	a.handle(display.Event{Kind: display.Key, Key: 'J'})
+	a.draw(c, 1)
+	if a.waiting == 0 {
+		t.Fatal("J landed on a finished page; nothing to check")
+	}
+	settle(t, a, c, src)
+}
+func TestPlanSkipsRunningAndFinishedWork(t *testing.T) {
+	r := newRenderer()
+	one, two, three := textTask(0), textTask(1), textTask(2)
+	r.plan([]task{one, two})
+	if got, _ := r.take(-1); got != one {
+		t.Fatalf("started %v", got)
+	}
+	r.plan([]task{one, two, three})
+	if len(r.queue) != 2 || r.queue[0] != two {
+		t.Fatalf("queue while running: %v", r.queue)
+	}
+	r.finish(result{task: one})
+	r.plan([]task{one, three})
+	if len(r.queue) != 1 || r.queue[0] != three {
+		t.Fatalf("queue before collection: %v", r.queue)
+	}
+	if done := r.collect(); len(done) != 1 || done[0].task != one {
+		t.Fatalf("collected %v", done)
+	}
+}
+func TestCacheReplacesEntry(t *testing.T) {
+	var c cache
+	k := textTask(0)
+	c.add(result{task: k})
+	c.add(result{task: k})
+	if c.lru.Len() != 1 || c.size != 128 {
+		t.Fatalf("%d entries, %d bytes", c.lru.Len(), c.size)
+	}
+}
+
+// BenchmarkDraw draws a full window of finished pages, as every scroll frame
+// does: go test -bench Draw ./internal/reader/
+func BenchmarkDraw(b *testing.B) {
+	src := flatSource{make(map[pdf.Tile]int)}
+	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{}, config.Default())
+	c := canvas{make([]uint32, 1056*1066), 1056, 1066}
+	for a.draw(c, 1); ; a.draw(c, 1) {
+		next, ok := a.render.take(-1)
+		if !ok {
+			break
+		}
+		a.render.finish(perform(src, next))
+		a.collect()
+	}
+	b.ResetTimer()
+	for range b.N {
+		a.draw(c, 1)
+	}
+}
+
+// lockedSource lets several workers share one flatSource.
+type lockedSource struct {
+	mu   sync.Mutex
+	flat flatSource
+}
+
+func (s *lockedSource) Render(t pdf.Tile) ([]uint32, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flat.Render(t)
+}
+func (s *lockedSource) Text(int) (pdf.Text, error)      { return pdf.Text{}, nil }
+func (s *lockedSource) Glyphs(int) ([]pdf.Glyph, error) { return nil, nil }
+func (s *lockedSource) Close()                          {}
+
+// Three workers share the plan: everything gets rendered, nothing twice, and
+// stop returns. Run with -race.
+func TestWorkersShareThePlan(t *testing.T) {
+	src := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{}, config.Default())
+	c := canvas{make([]uint32, 900*720), 900, 720}
+	woke := make(chan struct{}, 1)
+	stop := a.render.start(src, func() (worker, error) { return src, nil }, 3, func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	})
+	deadline := time.After(10 * time.Second)
+	for a.draw(c, 1); len(slices.Concat(a.plan[:]...)) > 0; a.draw(c, 1) {
+		select {
+		case <-woke:
+		case <-deadline:
+			t.Fatal("rendering did not finish")
+		}
+		a.collect()
+	}
+	stop()
+	if a.waiting+a.partial > 0 {
+		t.Fatal("pages not whole")
+	}
+	for tile, n := range src.flat.renders {
+		if n > 1 {
+			t.Fatalf("tile %+v rendered %d times", tile, n)
+		}
+	}
+}

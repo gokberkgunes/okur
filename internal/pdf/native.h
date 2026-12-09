@@ -1,0 +1,33 @@
+#ifndef OKUR_PDF_H
+#define OKUR_PDF_H
+#include <stdint.h>
+typedef struct {
+  float x, y;
+} point;
+typedef struct {
+  point ul, ur, ll, lr;
+} quad;
+typedef struct {
+  quad q;
+  int32_t code, line;
+} glyph;
+typedef struct {
+  float x0, y0, x1, y1;
+  int32_t page;
+  float x, y;
+} link_info;
+typedef struct {
+  glyph *chars;
+  int n;
+  link_info *links;
+  int links_n;
+} text_info;
+int confine(void);
+int mark_close_on_exec(void);
+int pdf_start(int fd);
+int pdf_size(int page, float *w, float *h);
+int pdf_tile(int page, float scale, int rotation, int x, int y, int w, int h,
+             unsigned char *pixels);
+int pdf_text(int page, int search, text_info *info);
+const char *pdf_error(void);
+#endif

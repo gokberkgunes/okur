@@ -1,0 +1,209 @@
+// Package config reads okur's config file: key = value lines, then a [keys]
+// section that binds each action to its keys.
+package config
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Config holds all settings.
+type Config struct {
+	StatusBar  bool                // the status line shows when okur starts
+	ScrollStep int                 // screen pixels h, j, k and l move
+	ZoomStep   int                 // percent + and - zoom
+	Workers    int                 // processes rendering pages at once, 1 to 4
+	Keys       map[string][]string // each action's keys
+}
+
+// Actions are the actions [keys] can bind, in doc/okur.conf's order.
+var Actions = []string{
+	"pan_left", "pan_right", "scroll_up", "scroll_down", "screen_up", "screen_down", "half_up", "half_down",
+	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
+	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen",
+	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
+	"delete_highlight", "edit_note", "cycle_color",
+}
+
+// Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
+// workers gave most of the gain of 4 at two thirds of the CPU per tile
+// (make speed).
+func Default() Config {
+	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Keys: map[string][]string{
+		"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
+		"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
+		"half_up": {"Shift+Space"}, "half_down": {"Space"},
+		"previous_page": {"K", "U", "Up"}, "next_page": {"J", "D", "Down"},
+		"first_page": {"g,g", "Home"}, "last_page": {"G", "End"}, "numbered_page": {"Return"},
+		"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
+		"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
+		"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
+		"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"},
+		"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
+		"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
+		"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
+	}}
+}
+
+// Path is $XDG_CONFIG_HOME/okur/okur.conf, or ~/.config/okur/okur.conf.
+func Path() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "okur", "okur.conf"), nil
+}
+
+// Load reads the config file. A missing file means defaults.
+func Load(path string) (Config, error) {
+	c := Default()
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	n, inKeys := 0, false
+	lines := map[string]int{} // the line that set each action's keys
+	bad := func(what string) error { return fmt.Errorf("bad config line %d: %s", n, what) }
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		switch {
+		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		case line == "[keys]":
+			inKeys = true
+			continue
+		case strings.HasPrefix(line, "["):
+			return c, bad(line)
+		}
+		// The first = splits the line, so zoom_in = = + binds = and +.
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return c, bad(line)
+		}
+		k = strings.TrimSpace(k)
+		v, ok = value(v)
+		if !ok {
+			return c, bad(k)
+		}
+		if inKeys {
+			if !slices.Contains(Actions, k) || lines[k] != 0 {
+				return c, bad(k)
+			}
+			keys := strings.Fields(v)
+			for _, key := range keys {
+				if !validKey(key) {
+					return c, bad(key)
+				}
+			}
+			c.Keys[k], lines[k] = keys, n
+			continue
+		}
+		switch k {
+		case "statusbar":
+			if v != "true" && v != "false" {
+				return c, bad(k)
+			}
+			c.StatusBar = v == "true"
+		case "scroll_step", "zoom_step", "workers":
+			limit := map[string]int{"scroll_step": 10000, "zoom_step": 400, "workers": 4}[k]
+			i, err := strconv.Atoi(v)
+			if err != nil || i < 1 || i > limit {
+				return c, bad(k)
+			}
+			*map[string]*int{"scroll_step": &c.ScrollStep, "zoom_step": &c.ZoomStep, "workers": &c.Workers}[k] = i
+		default:
+			return c, bad(k)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return c, err
+	}
+	return c, clash(c.Keys, lines)
+}
+
+// value reads one value: "quoted", 'quoted' or bare.
+func value(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || (s[0] != '"' && s[0] != '\'') {
+		return s, true
+	}
+	if len(s) < 2 || s[len(s)-1] != s[0] {
+		return "", false
+	}
+	return s[1 : len(s)-1], true
+}
+
+var special = []string{"Space", "Return", "BackSpace", "Delete", "Home", "End", "Left", "Right", "Up", "Down", "PageUp", "PageDown", "F11"}
+
+// validKey reports whether okur can tell a key by this name: one character
+// as typed, or a special name, either with Ctrl+ in front; a special name
+// may also have Shift+. A comma joins two keys into a sequence.
+func validKey(key string) bool {
+	parts := strings.Split(key, ",")
+	if len(parts) > 2 {
+		return false
+	}
+	for _, p := range parts {
+		p = strings.TrimPrefix(p, "Ctrl+")
+		shifted := strings.HasPrefix(p, "Shift+")
+		p = strings.TrimPrefix(p, "Shift+")
+		char := len(p) == 1 && p[0] > ' ' && p[0] <= '~'
+		if !slices.Contains(special, p) && (!char || shifted) {
+			return false
+		}
+	}
+	return true
+}
+
+// clash finds a key bound to two actions, or bound alone while it starts a
+// sequence: the first key would always wait for the second. Only
+// delete_highlight's sequences may share one, as they wait only while a
+// highlight is selected. It blames the file line that made the clash.
+func clash(keys map[string][]string, lines map[string]int) error {
+	type owner struct {
+		action string
+		line   int
+	}
+	order := slices.Clone(Actions) // defaults the file leaves alone, then its lines
+	slices.SortStableFunc(order, func(a, b string) int { return lines[a] - lines[b] })
+	bound := map[string]owner{}
+	for _, action := range order {
+		for _, k := range keys[action] {
+			if _, taken := bound[k]; taken {
+				return fmt.Errorf("bad config line %d: %s", lines[action], k)
+			}
+			bound[k] = owner{action, lines[action]}
+		}
+	}
+	for _, action := range order {
+		for _, k := range keys[action] {
+			first, _, sequence := strings.Cut(k, ",")
+			alone, taken := bound[first]
+			if !sequence || !taken || action == "delete_highlight" {
+				continue
+			}
+			if alone.line > lines[action] {
+				return fmt.Errorf("bad config line %d: %s", alone.line, first)
+			}
+			return fmt.Errorf("bad config line %d: %s", lines[action], k)
+		}
+	}
+	return nil
+}

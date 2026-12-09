@@ -1,0 +1,240 @@
+package pdf
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--test-worker-permissions":
+			path := os.Getenv("OKUR_TEST_FILE")
+			if _, err := os.Stat(path); err != nil {
+				os.Exit(2)
+			}
+			runtime.LockOSThread()
+			// A second runtime thread already exists before restriction. Both threads
+			// must be denied the file and even the first step of a display connection.
+			start := make(chan struct{})
+			ready := make(chan struct{})
+			result := make(chan bool)
+			go func() { runtime.LockOSThread(); close(ready); <-start; result <- accessDenied(path) }()
+			<-ready
+			if confineWorker() != nil {
+				os.Exit(3)
+			}
+			close(start)
+			if !accessDenied(path) || !<-result {
+				os.Exit(4)
+			}
+			os.Exit(0)
+		case "--test-runtime-after-confine":
+			path := os.Getenv("OKUR_TEST_FILE")
+			runtime.LockOSThread()
+			if confineWorker() != nil {
+				os.Exit(3)
+			}
+			// Rendering makes the runtime arm timers and start threads long after
+			// restriction. Do both on purpose: the sleep needs the poller, and each
+			// locked goroutine needs its own OS thread, which must stay confined.
+			time.Sleep(time.Millisecond)
+			const threads = 8
+			denied := make(chan bool)
+			release := make(chan struct{})
+			for range threads {
+				go func() { runtime.LockOSThread(); denied <- accessDenied(path); <-release }()
+			}
+			ok := true
+			for range threads {
+				ok = <-denied && ok
+			}
+			close(release)
+			if !ok {
+				os.Exit(4)
+			}
+			os.Exit(0)
+		case "--worker":
+			if Worker() != nil {
+				os.Exit(1)
+			}
+			os.Exit(0)
+		case "--test-unavailable-landlock":
+			runtime.LockOSThread()
+			// Make Landlock unavailable to this test subprocess, even on a fully
+			// capable host. Both supported architectures use syscall number 444.
+			filter := []syscall.SockFilter{{Code: 0x20, K: 0}, {Code: 0x15, Jf: 1, K: 444}, {Code: 0x06, K: 0x00050000 | uint32(syscall.ENOSYS)}, {Code: 0x06, K: 0x7fff0000}}
+			prog := syscall.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+			if _, _, e := syscall.Syscall6(syscall.SYS_PRCTL, 38, 1, 0, 0, 0, 0); e != 0 {
+				os.Exit(2)
+			}
+			if _, _, e := syscall.Syscall6(syscall.SYS_PRCTL, 22, 2, uintptr(unsafe.Pointer(&prog)), 0, 0, 0); e != 0 {
+				os.Exit(2)
+			}
+			if Worker() != nil {
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+func TestUnavailableSandboxStopsBeforeParsing(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An invalid PDF would produce a different error if the worker went on to parse it.
+	cmd := exec.Command(exe, "--test-unavailable-landlock")
+	data, err := cmd.Output()
+	if err == nil {
+		t.Fatal("worker started without Landlock")
+	}
+	if err := readStatus(bytes.NewReader(data)); err == nil || !strings.Contains(err.Error(), "worker sandbox") {
+		t.Fatalf("unexpected startup result: %v", err)
+	}
+}
+
+func testPDF(t *testing.T) *os.File {
+	t.Helper()
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	content := "BT /F 14 Tf 12 80 Td (okur test) Tj ET\n"
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content)}
+	var offsets []int
+	for i, obj := range objs {
+		offsets = append(offsets, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 6\n0000000000 65535 f \n")
+	for _, n := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", n)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	path := filepath.Join(t.TempDir(), "page.pdf")
+	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+func TestWorkerRendersAndExtractsText(t *testing.T) {
+	c, err := Open(testPDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(c.Pages) != 1 || c.Pages[0] != (Size{160, 120}) {
+		t.Fatalf("dimensions %v", c.Pages)
+	}
+	text, err := c.Text(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line strings.Builder
+	for _, g := range text.Glyphs {
+		line.WriteRune(rune(g.Code))
+	}
+	if line.String() != "okur test" {
+		t.Fatalf("text %q", line.String())
+	}
+	// The search index reads a page in one pass when it is not loaded, and
+	// from its drawing when it is. Both must see the same glyphs.
+	fresh, err := Open(testPDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	for _, w := range []*Client{fresh, c} {
+		gs, err := w.Glyphs(0)
+		if err != nil || !slices.Equal(gs, text.Glyphs) {
+			t.Fatalf("index glyphs %v %v", gs, err)
+		}
+	}
+	tile := Tile{Scale: 1, W: 160, H: 120}
+	full, err := c.Render(tile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(full, func(p uint32) bool { return p != 0xffffffff }) {
+		t.Fatal("blank page")
+	}
+	tile.X, tile.Y, tile.W, tile.H = 10, 20, 120, 40
+	part, err := c.Render(tile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := 0; y < 40; y++ {
+		offset := (y+20)*160 + 10
+		if !slices.Equal(part[y*120:(y+1)*120], full[offset:offset+120]) {
+			t.Fatalf("tile disagrees with page at row %d", y)
+		}
+	}
+}
+func TestRejectOversizedReply(t *testing.T) {
+	var b bytes.Buffer
+	binary.Write(&b, le, int32(131073))
+	if _, err := readCount(&b, 131072); err == nil {
+		t.Fatal("accepted oversized text reply")
+	}
+}
+
+func accessDenied(path string) bool {
+	f, err := os.Open(path)
+	if err == nil {
+		f.Close()
+		return false
+	}
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.Close(fd)
+		return false
+	}
+	// The policy lets the runtime start threads, but never a new process.
+	if pid, _, errno := syscall.RawSyscall(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0); errno == 0 {
+		if pid == 0 {
+			syscall.RawSyscall(syscall.SYS_EXIT_GROUP, 0, 0, 0)
+		}
+		return false
+	}
+	return true
+}
+func runConfined(t *testing.T, mode string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(path, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, mode)
+	cmd.Env = append(os.Environ(), "OKUR_TEST_FILE="+path, "GOMAXPROCS=1", "GODEBUG=asyncpreemptoff=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v %s", mode, err, out)
+	}
+}
+func TestWorkerPermissionsOnExistingThreads(t *testing.T) {
+	runConfined(t, "--test-worker-permissions")
+}
+func TestWorkerRuntimeAfterConfinement(t *testing.T) {
+	runConfined(t, "--test-runtime-after-confine")
+}
