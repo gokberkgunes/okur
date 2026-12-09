@@ -1,11 +1,14 @@
 package reader
 
 import (
+	"errors"
 	"okur/internal/config"
 	"okur/internal/display"
 	"okur/internal/pdf"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -289,3 +292,81 @@ func TestDarkModeSwapsWholePages(t *testing.T) {
 
 func (flatSource) Outline() ([]pdf.Entry, error)      { return nil, nil }
 func (s *lockedSource) Outline() ([]pdf.Entry, error) { return nil, nil }
+
+// dyingSource is a worker that dies on page die's tiles, as a crashed
+// MuPDF process would: that call and every later one fail.
+type dyingSource struct {
+	*lockedSource
+	die  int32
+	dead atomic.Bool
+}
+
+func (s *dyingSource) Render(t pdf.Tile) ([]uint32, error) {
+	if s.dead.Load() || t.Page == s.die {
+		s.dead.Store(true)
+		return nil, errors.New("worker gone")
+	}
+	return s.lockedSource.Render(t)
+}
+
+// renderPages renders a tile of each of four pages with one worker slot,
+// first and then those open gives, and returns each page's error; -1 holds
+// the error the UI hears when no worker is left.
+func renderPages(t *testing.T, first worker, open func() (worker, error)) map[int32]error {
+	t.Helper()
+	r := newRenderer()
+	woke := make(chan struct{}, 1)
+	stop := r.start(first, open, 1, func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	})
+	defer stop()
+	var ts []task
+	for p := range int32(4) {
+		ts = append(ts, task{tile: pdf.Tile{Page: p, Scale: 1, W: 4, H: 4}})
+	}
+	r.plan(ts)
+	got := map[int32]error{}
+	deadline := time.After(10 * time.Second)
+	for len(got) < 4 {
+		select {
+		case <-woke:
+		case <-deadline:
+			t.Fatalf("results so far %v", got)
+		}
+		for _, res := range r.collect() {
+			if res.task == (task{}) {
+				got[-1] = res.err
+				return got
+			}
+			got[res.task.tile.Page] = res.err
+		}
+	}
+	return got
+}
+
+// A worker that dies is replaced; its task is tried again. A page that kills
+// two workers fails alone. With no worker left the UI hears why.
+func TestWorkersDie(t *testing.T) {
+	shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+	opens := 0
+	healthy := func() (worker, error) { opens++; return &dyingSource{lockedSource: shared, die: -1}, nil }
+	got := renderPages(t, &dyingSource{lockedSource: shared, die: 1}, healthy)
+	if len(got) != 4 || got[0] != nil || got[1] != nil || got[2] != nil || got[3] != nil || opens != 1 {
+		t.Fatalf("one death: %v, %d opened", got, opens)
+	}
+	opens = 0
+	dying := func() (worker, error) { opens++; return &dyingSource{lockedSource: shared, die: 1}, nil }
+	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, dying)
+	var pageErr pdf.PageError
+	if !errors.As(got[1], &pageErr) || !strings.Contains(got[1].Error(), "twice") || got[0] != nil || got[2] != nil || got[3] != nil || opens != 2 {
+		t.Fatalf("a page that kills workers: %v, %d opened", got, opens)
+	}
+	none := func() (worker, error) { return nil, errors.New("no more") }
+	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, none)
+	if got[-1] == nil || got[-1].Error() != "worker gone" {
+		t.Fatalf("no worker left: %v", got)
+	}
+}

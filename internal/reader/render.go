@@ -19,24 +19,67 @@ type worker interface {
 	Close()
 }
 
+// restarts is how many times a worker that dies is replaced in its slot.
+const restarts = 3
+
 // start feeds the renderer from first at once, and from n-1 more workers as
-// open starts them, in the background so the first frame does not wait. The
+// open starts them, in the background so the first frame does not wait. A
+// worker that dies is closed and another opened in its place, up to
+// restarts times; the UI hears of it only when no worker is left. The
 // returned stop ends rendering and closes every worker.
 func (r *renderer) start(first worker, open func() (worker, error), n int, wake func()) (stop func()) {
 	var mu sync.Mutex
 	var running sync.WaitGroup
-	var all []worker
+	all := map[worker]bool{}
 	closed := false
-	add := func(w worker) {
+	// keep holds w for stop to close; false once stopping.
+	keep := func(w worker) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if closed {
+			return false
+		}
+		all[w] = true
+		return true
+	}
+	// slot runs w and, as each dies, the worker opened in its place.
+	slot := func(w worker) {
+		defer running.Done()
+		for tries := 0; ; tries++ {
+			err := r.run(w, wake)
+			if err == nil {
+				return // stopped: stop closes w
+			}
+			mu.Lock()
+			delete(all, w)
+			mu.Unlock()
+			w.Close()
+			var next worker
+			if tries < restarts {
+				next, _ = open()
+			}
+			if next == nil {
+				r.gone(err, wake)
+				return
+			}
+			if !keep(next) {
+				next.Close()
+				r.gone(nil, wake)
+				return
+			}
+			w = next
+		}
+	}
+	add := func(w worker) {
+		if !keep(w) {
 			w.Close()
 			return
 		}
-		all = append(all, w)
+		r.mu.Lock()
+		r.slots++
+		r.mu.Unlock()
 		running.Add(1)
-		go func() { defer running.Done(); r.run(w, wake) }()
+		go slot(w)
 	}
 	add(first)
 	for range n - 1 {
@@ -51,9 +94,11 @@ func (r *renderer) start(first worker, open func() (worker, error), n int, wake 
 		closed = true
 		mu.Unlock()
 		r.stop()
-		for _, w := range all {
+		mu.Lock()
+		for w := range all {
 			w.Close()
 		}
+		mu.Unlock()
 		running.Wait()
 	}
 }
@@ -67,12 +112,14 @@ type renderer struct {
 	queue   []task
 	running map[task]bool
 	done    []result
-	workers int
+	workers int          // workers taking tasks
+	slots   int          // workers, and their places while a new one opens
+	tries   map[task]int // the workers each task has killed
 	stopped bool
 }
 
 func newRenderer() *renderer {
-	r := &renderer{running: make(map[task]bool)}
+	r := &renderer{running: make(map[task]bool), tries: make(map[task]int)}
 	r.wait.L = &r.mu
 	return r
 }
@@ -128,11 +175,34 @@ func (r *renderer) finish(res result) {
 	r.finishLocked(res)
 }
 func (r *renderer) finishLocked(res result) {
-	r.done = append(r.done, res)
 	delete(r.running, res.task)
 	var pageErr pdf.PageError
 	if res.err != nil && !errors.As(res.err, &pageErr) {
-		r.queue = nil // A worker is gone. The UI reports the error.
+		// The worker died on this task. Another tries it first; a task that
+		// kills two is its page's failure, shown as such.
+		r.tries[res.task]++
+		if r.tries[res.task] < 2 {
+			r.queue = slices.Insert(r.queue, 0, res.task)
+			r.wait.Broadcast()
+			return
+		}
+		res.err = pdf.PageError("a worker died on this page twice: " + res.err.Error())
+	}
+	r.done = append(r.done, res)
+}
+
+// gone ends a worker's slot. With none left, the UI hears why: err, the
+// last worker's failure, or nil when stopping.
+func (r *renderer) gone(err error, wake func()) {
+	r.mu.Lock()
+	r.slots--
+	last := r.slots == 0 && !r.stopped && err != nil
+	if last {
+		r.done = append(r.done, result{err: err})
+	}
+	r.mu.Unlock()
+	if last {
+		wake()
 	}
 }
 
@@ -160,10 +230,13 @@ func perform(src source, t task) result {
 }
 
 // run feeds one worker until stop, or until the worker fails.
-func (r *renderer) run(src source, wake func()) {
+// run gives src tasks until the renderer stops, or src dies: then it
+// returns why.
+func (r *renderer) run(src source, wake func()) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workers++
+	defer func() { r.workers-- }()
 	page := int32(-1)
 	for !r.stopped {
 		t, ok := r.takeLocked(page)
@@ -179,12 +252,13 @@ func (r *renderer) run(src source, wake func()) {
 		r.mu.Unlock()
 		wake()
 		r.mu.Lock()
+		// Closing a worker to stop fails its task: that is no death.
 		var pageErr pdf.PageError
-		if res.err != nil && !errors.As(res.err, &pageErr) {
-			break
+		if res.err != nil && !errors.As(res.err, &pageErr) && !r.stopped {
+			return res.err
 		}
 	}
-	r.workers--
+	return nil
 }
 func (r *renderer) stop() {
 	r.mu.Lock()
