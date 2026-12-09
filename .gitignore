@@ -1,3 +1,10 @@
 /okur
 /design.md
 /next.md
+# made by make from wayland-protocols
+/internal/display/xdg-shell.[ch]
+/internal/display/viewporter.[ch]
+/internal/display/fractional-scale-v1.[ch]
+/internal/display/cursor-shape-v1.[ch]
+/internal/display/primary-selection-unstable-v1.[ch]
+/internal/display/xdg-decoration-unstable-v1.[ch]
