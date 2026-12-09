@@ -4,7 +4,7 @@ A software-rendered PDF reader for Linux and native Wayland. MuPDF runs in a sep
 
 ## Build and run
 
-Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, and libxkbcommon. The Wayland protocol bindings are generated from wayland-protocols and checked in (`go generate ./internal/display` makes them again). Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
+Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, libxkbcommon, fontconfig, and FreeType. The Wayland protocol bindings are generated from wayland-protocols and checked in (`go generate ./internal/display` makes them again). Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
 
 ```sh
 make
@@ -36,4 +36,4 @@ The normal reading layout follows your Zathura choices where the viewers disagre
 
 Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. A new version saved over the old one, under the same name, takes over its place and highlights: okur finds each highlight again by its text, on the page nearest where it was. Highlights whose text is gone are kept but hidden; `man okur` has the details. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 
-A PDF with a password asks for it in a black box in the window. Outline and bookmark panels remain future work.
+A PDF with a password asks for it in a black box in the window. Bookmark panels remain future work. The status line, lists and notes use a system font, found by fontconfig and drawn with FreeType: `font = monospace:size=11` in the config, as foot and fuzzel name theirs.

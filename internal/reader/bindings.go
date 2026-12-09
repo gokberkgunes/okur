@@ -10,6 +10,7 @@ import (
 
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/font"
 )
 
 // keymap finds the action for a key or a two-key sequence. A key that starts
@@ -61,6 +62,16 @@ func (a *App) reload() {
 	}
 	if c.DarkMode != a.cfg.DarkMode {
 		a.dark = c.DarkMode
+	}
+	// A new font that cannot be found keeps the old one.
+	if c.Font != a.cfg.Font && a.font != nil {
+		if f, err := font.Open(c.Font); err != nil {
+			a.msg = err.Error()
+			c.Font = a.cfg.Font
+		} else {
+			a.font.Close()
+			a.font = f
+		}
 	}
 	a.useConfig(c)
 }

@@ -24,25 +24,27 @@ func TestNoteShowsOnThePage(t *testing.T) {
 	if c.pix[17*600+7] != bar {
 		t.Fatal("no mark on a highlight with a note")
 	}
-	if c.pix[36*600+12] == bar {
+	// The note's box starts its padding under the highlight.
+	box := (30+a.ui().pad+2)*600 + 12
+	if c.pix[box] == bar {
 		t.Fatal("note shown with nothing selected or pointed at")
 	}
 	// Under the pointer, or selected, the note shows under the highlight.
 	a.mx, a.my = 30, 25
 	a.draw(c, 1)
-	if c.pix[36*600+12] != bar {
+	if c.pix[box] != bar {
 		t.Fatal("pointed-at note not shown")
 	}
 	a.mx, a.my = 300, 300
 	a.selectedID = "n"
 	a.draw(c, 1)
-	if c.pix[36*600+12] != bar {
+	if c.pix[box] != bar {
 		t.Fatal("selected note not shown")
 	}
 	a, c = noteApp("")
 	a.mx, a.my = 30, 25
 	a.draw(c, 1)
-	if c.pix[17*600+7] == bar || c.pix[36*600+12] == bar {
+	if c.pix[17*600+7] == bar || c.pix[box] == bar {
 		t.Fatal("a highlight without a note shows one")
 	}
 }

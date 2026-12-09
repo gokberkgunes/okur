@@ -287,5 +287,5 @@ func TestDarkModeSwapsWholePages(t *testing.T) {
 	}
 }
 
-func (flatSource) Outline() ([]pdf.Entry, error) { return nil, nil }
+func (flatSource) Outline() ([]pdf.Entry, error)      { return nil, nil }
 func (s *lockedSource) Outline() ([]pdf.Entry, error) { return nil, nil }

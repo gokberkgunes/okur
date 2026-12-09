@@ -20,6 +20,7 @@ type Config struct {
 	ScrollStep int                 // screen pixels h, j, k and l move
 	ZoomStep   int                 // percent + and - zoom
 	Workers    int                 // processes rendering pages at once, 1 to 4
+	Font       string              // the status line's font, for fontconfig: monospace:size=11
 	DarkMode   bool                // pages start dark
 	Highlights []uint32            // highlight colors, which c cycles through
 	Selection  uint32              // the selection's color
@@ -44,7 +45,7 @@ var Actions = []string{
 // workers gave most of the gain of 4 at two thirds of the CPU per tile
 // (make speed).
 func Default() Config {
-	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2,
+	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11",
 		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80,
 		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
@@ -150,6 +151,11 @@ func Load(path string) (Config, error) {
 			}
 			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "background": &c.Background,
 				"statusbar_background": &c.Bar, "statusbar_text": &c.Text, "dark_background": &c.DarkPaper, "dark_text": &c.DarkInk}[k] = color
+		case "font":
+			if v == "" {
+				return c, bad(k)
+			}
+			c.Font = v
 		case "scroll_step", "zoom_step", "workers":
 			limit := map[string]int{"scroll_step": 10000, "zoom_step": 400, "workers": 4}[k]
 			i, err := strconv.Atoi(v)

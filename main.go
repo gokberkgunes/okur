@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/font"
 	"okur/internal/pdf"
 	"okur/internal/reader"
 	"os"
@@ -66,6 +67,16 @@ func read(path string) error {
 		s, r, err := reader.OpenStore(f, path)
 		loaded <- state{s, r, err}
 	}()
+	// fontconfig takes some 20 ms to start: find the font meanwhile too.
+	type found struct {
+		font *font.Font
+		err  error
+	}
+	fonts := make(chan found, 1)
+	go func() {
+		ui, err := font.Open(cfg.Font)
+		fonts <- found{ui, err}
+	}()
 	client, err := pdf.Open(f)
 	if err != nil {
 		return err
@@ -76,11 +87,16 @@ func read(path string) error {
 		return err
 	}
 	defer win.Close()
+	ui := <-fonts
+	if ui.err != nil {
+		client.Close()
+		return ui.err
+	}
 	// A locked document asks for its password in the window; each worker
 	// started later gets it too.
 	password := ""
 	if client.Locked {
-		pw, ok, err := reader.Unlock(win, client, cfg)
+		pw, ok, err := reader.Unlock(win, client, cfg, ui.font)
 		if err != nil || !ok {
 			client.Close()
 			return err
@@ -102,5 +118,5 @@ func read(path string) error {
 		client.Close()
 		return s.err
 	}
-	return reader.Run(win, client, open, s.store, s.record, cfg, cfgPath)
+	return reader.Run(win, client, open, s.store, s.record, cfg, cfgPath, ui.font)
 }

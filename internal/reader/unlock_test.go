@@ -5,6 +5,7 @@ import (
 
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/font"
 )
 
 func TestPasswordPrompt(t *testing.T) {
@@ -24,7 +25,12 @@ func TestPasswordPrompt(t *testing.T) {
 	}
 	c := canvas{make([]uint32, 600*400), 600, 400}
 	p.wrong = true
-	p.paint(c, 1, config.Default())
+	f, err := font.Open(config.Default().Font)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	p.paint(c, 1, config.Default(), f)
 	if c.pix[200*600+300] != 0xff000000 {
 		t.Fatal("no black box in the middle")
 	}

@@ -117,13 +117,13 @@ func screenBox(l *layout, page int, quads []pdf.Quad) (x0, y0, x1, y1 float64) {
 
 // paintNoteMarks marks each highlight on page that has a note with a small
 // square at its start.
-func (a *App) paintNoteMarks(c canvas, l *layout, page, ui int) {
+func (a *App) paintNoteMarks(c canvas, l *layout, page, px int) {
 	for _, m := range a.record.Highlights {
 		if m.Page != page || m.Moved || m.Note == "" || len(m.Quads) == 0 {
 			continue
 		}
 		x0, y0, _, _ := screenBox(l, page, m.Quads[:1])
-		c.rect(int(x0)-3*ui, int(y0)-3*ui, 4*ui, 4*ui, 0xff000000|a.cfg.Bar)
+		c.rect(int(x0)-3*px, int(y0)-3*px, 4*px, 4*px, 0xff000000|a.cfg.Bar)
 	}
 }
 
@@ -156,30 +156,31 @@ func (a *App) shownNote() (*Mark, string) {
 
 // paintNote shows a highlight's note in a box under it, or over it when there
 // is no room below.
-func (a *App) paintNote(c canvas, ui int) {
+func (a *App) paintNote(c canvas, u ui) {
 	m, note := a.shownNote()
 	if m == nil || note == "" {
 		return
 	}
-	cols := max(10, min(48, (c.w-16*ui)/(6*ui)))
-	lines := wrap(note, cols)
+	// At most 48 digits wide, or the window less some room.
+	zero := u.f.Width("0")
+	lines := wrap(note, u.f.Width, max(10*zero, min(48*zero, c.w-4*u.pad)))
 	if len(lines) > 12 {
 		lines = append(lines[:11], "…")
 	}
 	wide := 0
 	for _, line := range lines {
-		wide = max(wide, len([]rune(line)))
+		wide = max(wide, u.f.Width(line))
 	}
-	pad, step := 6*ui, 12*ui
-	w, h := wide*6*ui-ui+2*pad, len(lines)*step-3*ui+2*pad
+	pad := 2 * u.pad
+	w, h := wide+2*pad, len(lines)*u.step-(u.step-u.line)+2*pad
 	x0, y0, _, y1 := screenBox(&a.l, m.Page, m.Quads)
 	x := max(0, min(int(x0), c.w-w))
-	y := int(y1) + 4*ui
+	y := int(y1) + u.pad
 	if y+h > c.h {
-		y = max(0, int(y0)-4*ui-h)
+		y = max(0, int(y0)-u.pad-h)
 	}
 	c.rect(x, y, w, h, 0xff000000|a.cfg.Bar)
 	for i, line := range lines {
-		c.label(line, x+pad, y+pad+i*step, ui, 0xff000000|a.cfg.Text)
+		c.text(u, line, x+pad, y+pad+i*u.step, 0xff000000|a.cfg.Text)
 	}
 }

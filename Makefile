@@ -8,7 +8,7 @@ CONFDIR = $(shell getent passwd $(CONFUSER) | cut -d: -f6)/.config/okur
 
 all: build
 
-# okur needs cgo: MuPDF, wayland-client and xkbcommon.
+# okur needs cgo: MuPDF, wayland-client, xkbcommon, fontconfig and freetype2.
 build:
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags '-s -w' -o okur .
 

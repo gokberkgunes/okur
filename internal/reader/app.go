@@ -7,6 +7,7 @@ import (
 	"math"
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/font"
 	"okur/internal/pdf"
 	"os"
 	"slices"
@@ -122,6 +123,7 @@ type App struct {
 	keys                        keymap
 	cfgPath                     string
 	cfgSeen                     time.Time // the config file's time when last read
+	font                        *font.Font
 }
 
 func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {
@@ -141,14 +143,17 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 }
 
 // Run shows the document. client is its first worker; open starts more. cfg
-// was read from cfgPath, which Run reads again when it changes.
-func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, error), store Store, record Record, cfg config.Config, cfgPath string) error {
+// was read from cfgPath, which Run reads again when it changes; f is its
+// font.
+func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, error), store Store, record Record, cfg config.Config, cfgPath string, f *font.Font) error {
 	a := newApp(client.Pages, store, record, cfg)
 	a.win = win
 	a.cfgPath = cfgPath
 	if info, err := os.Stat(cfgPath); err == nil {
 		a.cfgSeen = info.ModTime()
 	}
+	a.font = f // a new config may change it: Run closes the last
+	defer func() { a.font.Close() }()
 	defer a.render.start(client, func() (worker, error) { return open() }, cfg.Workers, win.Wake)()
 	for !a.quit {
 		events, open, err := win.Poll()
@@ -277,8 +282,8 @@ func (a *App) restore(p Place) {
 // draw paints a frame of c.w × c.h pixels, dpi pixels to a window unit. The
 // UI font and bars scale by whole pixels: ui.
 func (a *App) draw(c canvas, dpi float64) {
-	ui := max(1, int(math.Round(dpi)))
-	bar := 21 * ui
+	u := a.uiAt(dpi)
+	bar := u.line + 2*u.pad
 	if a.hideStatus && !a.editing && !a.editingNote {
 		bar = 0
 	}
@@ -307,21 +312,21 @@ func (a *App) draw(c canvas, dpi float64) {
 	}
 	body := canvas{c.pix[:c.w*h], c.w, h}
 	a.paintPages(body, &a.l, 0)
-	a.paintNote(body, ui)
+	a.paintNote(body, u)
 	if a.panel.kind != noPanel {
-		a.paintPanel(body, ui)
+		a.paintPanel(body, u)
 	} else if a.preview != nil {
-		start := h / 2
-		ph := h - start - 18*ui
+		start, head := h/2, u.line+u.pad
+		ph := h - start - head
 		if ph > 0 {
-			pane := canvas{c.pix[(start+18*ui)*c.w : c.w*h], c.w, ph}
+			pane := canvas{c.pix[(start+head)*c.w : c.w*h], c.w, ph}
 			l := layout{sizes: a.l.sizes}
 			l.rebuild(c.w, ph, dpi, a.zoom, a.rotation)
 			dest := int(a.preview.Page)
 			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
 			a.paintPages(pane, &l, 1)
-			c.rect(0, start, c.w, 18*ui, 0xff000000|a.cfg.Bar)
-			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui, 0xff000000|a.cfg.Text)
+			c.rect(0, start, c.w, head, 0xff000000|a.cfg.Bar)
+			c.text(u, fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 2*u.pad, start+u.pad/2, 0xff000000|a.cfg.Text)
 		}
 	}
 	page := a.l.pageAt(0)
@@ -349,7 +354,7 @@ func (a *App) draw(c canvas, dpi float64) {
 		status += "    FIT WIDTH"
 	}
 	c.rect(0, h, c.w, c.h-h, 0xff000000|a.cfg.Bar)
-	c.label(status, 8*ui, h+6*ui, ui, 0xff000000|a.cfg.Text)
+	c.text(u, status, 2*u.pad, h+u.pad, 0xff000000|a.cfg.Text)
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
@@ -458,7 +463,8 @@ func (a *App) tiles(l *layout, page, top, bottom, width int) []task {
 }
 func (a *App) paintPages(c canvas, l *layout, pane int) {
 	c.rect(0, 0, c.w, c.h, 0xff000000|a.cfg.Background)
-	ui := max(1, int(math.Round(l.dpi)))
+	// Lines on the pages are in whole screen pixels.
+	px, u := max(1, int(math.Round(l.dpi))), a.uiAt(l.dpi)
 	for i := l.pageAt(0); i < len(l.sizes); i++ {
 		ox, oy, w, h := l.frame(i)
 		if oy >= c.h {
@@ -495,7 +501,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 					c.tile(k.tile, r.pixels, x, y)
 				default:
 					c.rect(x, y, int(k.tile.W), int(k.tile.H), 0xff645454)
-					c.label("Render error", x+8*ui, y+8*ui, ui, 0xfff1f1ef)
+					c.text(u, "Render error", x+2*u.pad, y+2*u.pad, 0xfff1f1ef)
 				}
 			}
 		}
@@ -517,6 +523,6 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 				}
 			}
 		}
-		a.paintNoteMarks(c, l, i, ui)
+		a.paintNoteMarks(c, l, i, px)
 	}
 }

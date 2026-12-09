@@ -2,9 +2,40 @@ package reader
 
 import (
 	"math"
-	"okur/internal/pdf"
 	"strings"
+
+	"okur/internal/font"
+	"okur/internal/pdf"
 )
+
+// ui is the UI font at the window's scale and the measures that follow
+// from it, in screen pixels: a line of text, a row of a list, and the space
+// around text in bars and boxes.
+type ui struct {
+	f               *font.Font
+	line, step, pad int
+}
+
+func (a *App) ui() ui { return a.uiAt(a.l.dpi) }
+
+// uiAt opens the configured font on first use, which Run does at its start,
+// and sets it to dpi pixels to a window unit.
+func (a *App) uiAt(dpi float64) ui {
+	if a.font == nil {
+		f, err := font.Open(a.cfg.Font)
+		if err != nil {
+			panic(err) // Run opened it already
+		}
+		a.font = f
+	}
+	a.font.Scale(max(1, dpi))
+	return measures(a.font)
+}
+
+func measures(f *font.Font) ui {
+	line := f.Height()
+	return ui{f, line, line + line/5, max(2, line/4)}
+}
 
 type canvas struct {
 	pix  []uint32
@@ -116,57 +147,78 @@ func (c canvas) scaled(t pdf.Tile, pix []uint32, scale float64, ox, oy int, clip
 	}
 }
 
-// label writes s in the UI font, each font pixel scale × scale, and returns
-// where the text ends. An unknown character shows as ?.
-func (c canvas) label(s string, x, y, scale int, color uint32) int {
+// text writes s in the UI font, its line's top at y, and returns where it
+// ends.
+func (c canvas) text(u ui, s string, x, y int, color uint32) int {
+	pen, base := x*64, y+u.f.Ascent()
 	for _, r := range s {
-		if x >= c.w {
+		if (pen+32)>>6 >= c.w {
 			break
 		}
-		if r != ' ' {
-			g, ok := font[r]
-			if !ok {
-				g = font['?']
-			}
-			for row, bits := range g {
-				for col := range 5 {
-					if bits&(16>>col) != 0 {
-						c.rect(x+col*scale, y+row*scale, scale, scale, color)
-					}
-				}
-			}
-		}
-		x += 6 * scale
+		g := u.f.Glyph(r)
+		c.glyph(g, (pen+32)>>6+g.Left, base-g.Top, color)
+		pen += g.Advance
 	}
-	return x
+	return (pen + 32) >> 6
 }
 
-// wrap breaks s into lines of at most cols characters, at spaces where it
-// can.
-func wrap(s string, cols int) []string {
-	var lines []string
-	line := []rune{}
-	for _, word := range strings.Fields(s) {
-		w := []rune(word)
-		if len(line) > 0 && len(line)+1+len(w) > cols {
-			lines = append(lines, string(line))
-			line = line[:0]
-		}
-		for len(w) > cols {
-			if len(line) > 0 {
-				lines = append(lines, string(line))
-				line = line[:0]
+// glyph lays color over the canvas as much as the glyph covers each pixel.
+func (c canvas) glyph(g font.Glyph, x, y int, color uint32) {
+	for row := max(0, -y); row < g.H && y+row < c.h; row++ {
+		dst := c.pix[(y+row)*c.w:]
+		for col := max(0, -x); col < g.W && x+col < c.w; col++ {
+			switch k := uint32(g.Pix[row*g.W+col]); k {
+			case 0:
+			case 255:
+				dst[x+col] = color
+			default:
+				// Red and blue at once, then green: k/256 of color.
+				d, k := dst[x+col], k+1
+				rb := (color&0xff00ff*k + d&0xff00ff*(256-k)) >> 8 & 0xff00ff
+				green := (color&0xff00*k + d&0xff00*(256-k)) >> 8 & 0xff00
+				dst[x+col] = 0xff000000 | rb | green
 			}
-			lines = append(lines, string(w[:cols]))
-			w = w[cols:]
 		}
-		if len(line) > 0 {
-			line = append(line, ' ')
-		}
-		line = append(line, w...)
 	}
-	if len(line) > 0 || len(lines) == 0 {
-		lines = append(lines, string(line))
+}
+
+// clip shortens s with … to fit w pixels.
+func clip(u ui, s string, w int) string {
+	if u.f.Width(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && u.f.Width(string(r)+"…") > w {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
+}
+
+// wrap breaks s into lines at most w wide, at spaces where it can.
+func wrap(s string, width func(string) int, w int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		if line != "" && width(line+" "+word) > w {
+			lines = append(lines, line)
+			line = ""
+		}
+		for line == "" && width(word) > w {
+			r := []rune(word)
+			n := 1
+			for n < len(r) && width(string(r[:n+1])) <= w {
+				n++
+			}
+			lines = append(lines, string(r[:n]))
+			word = string(r[n:])
+		}
+		if line != "" {
+			line += " "
+		}
+		line += word
+	}
+	if line != "" || len(lines) == 0 {
+		lines = append(lines, line)
 	}
 	return lines
 }

@@ -75,14 +75,17 @@ func (a *App) sectionAt(p Place) int {
 	return at
 }
 
+// panelFirst is where the panel's entries start, under its header.
+func panelFirst(u ui) int { return 2*u.pad + u.step }
+
 // panelRows is how many entries fit in a body h pixels high.
-func panelRows(h, ui int) int { return max(1, (h-34*ui)/(12*ui)) }
+func panelRows(h int, u ui) int { return max(1, (h-panelFirst(u)-u.pad)/u.step) }
 
 // panelAction does a key's action in the open panel.
 func (a *App) panelAction(action string, count int, numbered bool) {
 	p := &a.panel
 	n := len(a.rows())
-	rows := panelRows(a.l.height, max(1, int(math.Round(a.l.dpi))))
+	rows := panelRows(a.l.height, a.ui())
 	switch action {
 	case "scroll_down", "next_page":
 		p.at += max(1, count)
@@ -137,19 +140,20 @@ func (a *App) openEntry() {
 // panelPointer handles the pointer while the panel is open: a click opens an
 // entry, the wheel moves through them.
 func (a *App) panelPointer(e display.Event) {
-	ui := max(1, int(math.Round(a.l.dpi)))
+	u := a.ui()
+	first, lead := panelFirst(u), (u.step-u.line)/2 // lead: a row's room above its text
 	switch e.Kind {
 	case display.Press:
 		if e.Key != display.LeftButton || e.Y >= float64(a.l.height) {
 			return
 		}
-		i := a.panel.top + int(e.Y-float64(28*ui))/(12*ui)
-		if e.Y >= float64(28*ui) && i < len(a.rows()) {
+		i := a.panel.top + int(math.Floor((e.Y-float64(first-lead))/float64(u.step)))
+		if e.Y >= float64(first-lead) && i < len(a.rows()) {
 			a.panel.at = i
 			a.openEntry()
 		}
 	case display.Scroll:
-		steps := int(math.Round(e.X / float64(12*ui)))
+		steps := int(math.Round(e.X / float64(u.step)))
 		if steps == 0 {
 			steps = int(math.Copysign(1, e.X))
 		}
@@ -159,15 +163,15 @@ func (a *App) panelPointer(e display.Event) {
 
 // paintPanel draws the open panel over the body: a header, then the entries,
 // the cursor's on the selection color.
-func (a *App) paintPanel(c canvas, ui int) {
+func (a *App) paintPanel(c canvas, u ui) {
 	p := &a.panel
 	rows := a.rows()
-	fit := panelRows(c.h, ui)
+	fit := panelRows(c.h, u)
 	p.at = max(0, min(p.at, len(rows)-1))
 	p.top = max(0, min(p.top, p.at), p.at-fit+1)
 	bar, text := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text
 	c.rect(0, 0, c.w, c.h, bar)
-	pad, step := 8*ui, 12*ui
+	margin, gap, lead, first := 2*u.pad, u.f.Width("  "), (u.step-u.line)/2, panelFirst(u)
 	title := "OUTLINE"
 	switch {
 	case p.kind == outlinePanel && !a.outlined:
@@ -175,27 +179,21 @@ func (a *App) paintPanel(c canvas, ui int) {
 	case p.kind == outlinePanel && len(rows) == 0:
 		title += "    this PDF has none"
 	}
-	c.label(title, pad, pad, ui, text)
-	cols := (c.w - 2*pad) / (6 * ui)
+	c.text(u, clip(u, title, c.w-2*margin), margin, first-u.step, text)
 	for i := p.top; i < min(len(rows), p.top+fit); i++ {
 		r := rows[i]
-		y := 28*ui + (i-p.top)*step
+		y := first + (i-p.top)*u.step
 		color := text
 		if i == p.at {
-			c.rect(0, y-2*ui, c.w, step, 0xff000000|a.cfg.Selection)
+			c.rect(0, y-lead, c.w, u.step, 0xff000000|a.cfg.Selection)
 			color = bar
 		}
-		x := pad
+		x := margin
 		if r.key != "" {
-			x = c.label(r.key, x, y, ui, color) + 2*6*ui
+			x = c.text(u, r.key, x, y, color) + gap
 		}
-		indent := min(r.level, 8) * 2
-		room := cols - indent - len(r.page) - 2 - (x-pad)/(6*ui)
-		line := []rune(r.text)
-		if len(line) > room {
-			line = append(line[:max(0, room-1)], '…')
-		}
-		c.label(string(line), x+indent*6*ui, y, ui, color)
-		c.label(r.page, c.w-pad-len(r.page)*6*ui, y, ui, color)
+		indent, page := min(r.level, 8)*gap, u.f.Width(r.page)
+		c.text(u, clip(u, r.text, c.w-margin-x-indent-page-gap), x+indent, y, color)
+		c.text(u, r.page, c.w-margin-page, y, color)
 	}
 }
