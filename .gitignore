@@ -1,6 +1,7 @@
 /okur
 /design.md
 /next.md
+/improvements.md
 # made by make from wayland-protocols
 /internal/display/xdg-shell.[ch]
 /internal/display/viewporter.[ch]
