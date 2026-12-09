@@ -293,7 +293,7 @@ func (a *App) draw(c canvas, dpi float64) {
 			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
 			a.paintPages(pane, &l, 1)
 			c.rect(0, start, c.w, 18*ui, 0xff28443f)
-			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui)
+			c.label(fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 8*ui, start+5*ui, ui, 0xfff1f1ef)
 		}
 	}
 	page := a.l.pageAt(0)
@@ -319,7 +319,7 @@ func (a *App) draw(c canvas, dpi float64) {
 		status += "    FIT WIDTH"
 	}
 	c.rect(0, h, c.w, c.h-h, 0xff242929)
-	c.label(status, 8*ui, h+6*ui, ui)
+	c.label(status, 8*ui, h+6*ui, ui, 0xfff1f1ef)
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
@@ -438,7 +438,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 					c.tile(k.tile, r.pixels, x, y)
 				default:
 					c.rect(x, y, int(k.tile.W), int(k.tile.H), 0xff645454)
-					c.label("Render error", x+8*ui, y+8*ui, ui)
+					c.label("Render error", x+8*ui, y+8*ui, ui, 0xfff1f1ef)
 				}
 			}
 		}
