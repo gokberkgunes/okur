@@ -100,6 +100,7 @@ type App struct {
 	preview                     *pdf.Link
 	hover                       *pdf.Link // the link under the pointer
 	dark                        bool      // dark pages
+	refound                     bool      // highlights from an earlier version were sought
 	open                        func(uri string) error
 	history, future             []Place
 	prefix                      string
@@ -348,6 +349,7 @@ func (a *App) draw(c canvas, dpi float64) {
 		}
 	}
 	a.planIndex(first)
+	a.refind()
 	if a.workerErr == nil {
 		a.render.plan(slices.Concat(a.plan[:]...))
 	}
@@ -483,7 +485,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 			a.request(textTask(i), 1)
 		}
 		for _, m := range a.record.Highlights {
-			if m.Page == i {
+			if m.Page == i && !m.Moved {
 				for _, q := range m.Quads {
 					c.overlay(l, i, q, a.highlightColor(m), a.dark)
 				}

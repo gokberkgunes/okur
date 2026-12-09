@@ -10,7 +10,9 @@ import (
 	"okur/internal/pdf"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 )
 
 type Place struct {
@@ -19,6 +21,10 @@ type Place struct {
 	Zoom     float64
 	Rotation int
 }
+
+// Mark is a highlight on one page; a highlight across pages is a Mark per
+// page with one ID. Moved marks came from an earlier version of the PDF and
+// are not found in this one yet: their Page and Quads are the old version's.
 type Mark struct {
 	ID    string
 	Note  string `json:",omitempty"`
@@ -26,6 +32,7 @@ type Mark struct {
 	Page  int
 	Text  string
 	Quads []pdf.Quad
+	Moved bool `json:",omitempty"`
 }
 type Record struct {
 	Version    int
@@ -61,8 +68,52 @@ func OpenStore(doc *os.File, path string) (Store, Record, error) {
 		return Store{}, Record{}, e
 	}
 	s := Store{filepath.Join(dir, hex.EncodeToString(sum.Sum(nil))+".json"), path}
+	if _, e := os.Stat(s.file); errors.Is(e, os.ErrNotExist) {
+		r, e := s.inherit()
+		return s, r, e
+	}
 	r, e := s.load()
 	return s, r, e
+}
+
+// inherit starts the record of a PDF seen for the first time from the
+// record last saved for the same path: a new version of a paper saved where
+// the old one was. The place carries over, and highlights with text are
+// Moved until the reader finds them in this version. The old record stays,
+// for the old version. The new one is written at once, so closing okur
+// before the highlights are found keeps them.
+func (s Store) inherit() (Record, error) {
+	dir := filepath.Dir(s.file)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Record{Version: 1}, err
+	}
+	var old Record
+	var newest time.Time
+	for _, e := range entries {
+		file := filepath.Join(dir, e.Name())
+		if !e.Type().IsRegular() || !strings.HasSuffix(file, ".json") || file == s.file {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().After(newest) {
+			continue
+		}
+		if r, err := (Store{file: file}).load(); err == nil && r.Path == s.path {
+			old, newest = r, info.ModTime()
+		}
+	}
+	if newest.IsZero() {
+		return Record{Version: 1}, nil
+	}
+	for i := range old.Highlights {
+		old.Highlights[i].Moved = old.Highlights[i].Text != ""
+	}
+	return s.Save(old.Place, func(r *Record) {
+		if len(r.Highlights) == 0 {
+			r.Highlights = old.Highlights
+		}
+	})
 }
 func (s Store) load() (Record, error) {
 	r := Record{Version: 1}

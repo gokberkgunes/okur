@@ -35,7 +35,7 @@ func (a *App) saveMark() {
 func (a *App) markAt(page int, p pdf.Point) *Mark {
 	for i := len(a.record.Highlights) - 1; i >= 0; i-- {
 		m := &a.record.Highlights[i]
-		if m.Page != page {
+		if m.Page != page || m.Moved {
 			continue
 		}
 		for _, q := range m.Quads {
@@ -119,7 +119,7 @@ func screenBox(l *layout, page int, quads []pdf.Quad) (x0, y0, x1, y1 float64) {
 // square at its start.
 func (a *App) paintNoteMarks(c canvas, l *layout, page, ui int) {
 	for _, m := range a.record.Highlights {
-		if m.Page != page || m.Note == "" || len(m.Quads) == 0 {
+		if m.Page != page || m.Moved || m.Note == "" || len(m.Quads) == 0 {
 			continue
 		}
 		x0, y0, _, _ := screenBox(l, page, m.Quads[:1])
@@ -135,7 +135,7 @@ func (a *App) shownNote() (*Mark, string) {
 		first, last := a.l.pageAt(0), a.l.pageAt(float64(a.l.height-1))
 		for i := range a.record.Highlights {
 			m := &a.record.Highlights[i]
-			if m.ID == a.selectedID && m.Page >= first && m.Page <= last {
+			if m.ID == a.selectedID && !m.Moved && m.Page >= first && m.Page <= last {
 				if a.editingNote {
 					return m, a.note + "_"
 				}

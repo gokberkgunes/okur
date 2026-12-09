@@ -33,6 +33,6 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 
 The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Ctrl+r is Zathura’s recolor: dark pages keep the hue of colored figures. Every color is set in the config: highlights, selection, search matches, the status line, and dark pages.
 
-Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
+Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. A new version saved over the old one, under the same name, takes over its place and highlights: okur finds each highlight again by its text, on the page nearest where it was. Highlights whose text is gone are kept but hidden; `man okur` has the details. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 
 A PDF with a password asks for it in a black box in the window. Outline and bookmark panels remain future work.

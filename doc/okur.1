@@ -19,7 +19,9 @@ okur stops if the kernel cannot sandbox them.
 .PP
 okur opens where you left the paper, at the same zoom.
 Highlights and the place you are at are kept by the PDF's content, so a
-renamed paper keeps them.
+renamed paper keeps them, and a new version saved over the old one takes
+them over: see
+.BR "NEW VERSIONS" .
 The PDF itself is never written.
 .PP
 A PDF with a password asks for it in a black box in the window;
@@ -175,6 +177,26 @@ matches across lines.
 A search right after opening waits for the pages before its match;
 .I +
 after the count means pages are still being read.
+.SH NEW VERSIONS
+A new version of a paper, such as the next arXiv version, has new content.
+Saved where the old one was, under the same name, it takes over the old
+version's place and highlights.
+okur finds each highlight again by its text: on the page nearest where it
+was, at the match nearest its old place.
+A word broken across lines in one version is found whole in the other.
+This happens a moment after the paper opens, once its text is all read for
+search; the status line then says how many were found, or
+.IR "\%Highlights not found in this version: 2 of 14" .
+.PP
+A highlight whose text is gone is kept, not shown, and sought again each
+time the paper opens.
+A box on a scanned page has no text to find by: it stays where it was.
+The old version keeps its own record, should it come back.
+.PP
+A paper renamed and changed at once starts afresh, as does a new version
+saved under another name.
+A different PDF saved under an old one's name takes over its place; its
+highlights are not found.
 .SH FILES
 .TP
 .I ~/.config/okur/okur.conf
@@ -189,7 +211,8 @@ A bad line stops okur at start:
 A bad edit while okur runs keeps the last good config and shows the error.
 .TP
 .I ~/.local/state/okur/
-where you are in each paper, and its highlights, by the PDF's SHA-256.
+where you are in each paper, and its highlights, by the PDF's SHA-256,
+with the path it was read at, for new versions.
 .PP
 Settings:
 .TP

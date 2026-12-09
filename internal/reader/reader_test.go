@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestRotatedPointRoundTrip(t *testing.T) {
@@ -59,5 +60,66 @@ func TestConcurrentWindowsMergeAndRename(t *testing.T) {
 	_, r, err := OpenStore(doc, dest)
 	if err != nil || len(r.Highlights) != 2 || r.Highlights[0].ID == r.Highlights[1].ID {
 		t.Fatalf("stored marks %v: %v", r.Highlights, err)
+	}
+}
+
+// A new version saved over the old one takes over its record; the old record
+// stays for the old version.
+func TestNewVersionInheritsRecord(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	path := filepath.Join(dir, "paper.pdf")
+	open := func(content string) (Store, Record) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer doc.Close()
+		s, r, err := OpenStore(doc, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, r
+	}
+	s, _ := open("version one")
+	marks := []Mark{{ID: "a", Page: 1, Text: "vege-\ntated"}, {ID: "b", Page: 2}}
+	if _, err := s.Save(Place{Page: 3}, func(r *Record) { r.Highlights = marks }); err != nil {
+		t.Fatal(err)
+	}
+	old := s.file
+	if err := os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// A highlight without text, a box on a scanned page, has nothing to be
+	// found by: it stays where it was.
+	s, r := open("version two")
+	if s.file == old || r.Place.Page != 3 || len(r.Highlights) != 2 || !r.Highlights[0].Moved || r.Highlights[1].Moved {
+		t.Fatalf("inherited %+v", r)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal("the old version's record is gone")
+	}
+	// The newest record for the path wins.
+	if _, err := s.Save(Place{Page: 5}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, r = open("version three"); r.Place.Page != 5 {
+		t.Fatalf("inherited from the older record: %+v", r.Place)
+	}
+	if _, r = open("version two"); r.Place.Page != 5 || !r.Highlights[0].Moved {
+		t.Fatal("version two lost its own record")
+	}
+	other := filepath.Join(dir, "other.pdf")
+	if err := os.WriteFile(other, []byte("version four"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := os.Open(other)
+	defer doc.Close()
+	if _, r, _ := OpenStore(doc, other); len(r.Highlights) != 0 || r.Place.Page != 0 {
+		t.Fatal("another path inherited")
 	}
 }
