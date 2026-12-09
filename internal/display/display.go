@@ -1,7 +1,7 @@
 package display
 
 // The protocol code is generated from wayland-protocols and checked in.
-//go:generate sh -c "P=$(pkg-config --variable=pkgdatadir wayland-protocols); for x in stable/xdg-shell/xdg-shell stable/viewporter/viewporter staging/fractional-scale/fractional-scale-v1 staging/cursor-shape/cursor-shape-v1 unstable/primary-selection/primary-selection-unstable-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1; do n=${x##*/}; wayland-scanner client-header $P/$x.xml $n.h && wayland-scanner private-code $P/$x.xml $n.c || exit; done; wayland-scanner private-code $P/stable/tablet/tablet-v2.xml tablet-v2.c"
+//go:generate sh -c "P=$(pkg-config --variable=pkgdatadir wayland-protocols); for x in stable/xdg-shell/xdg-shell stable/viewporter/viewporter staging/fractional-scale/fractional-scale-v1 staging/cursor-shape/cursor-shape-v1 unstable/primary-selection/primary-selection-unstable-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1; do n=${x##*/}; wayland-scanner client-header $P/$x.xml $n.h && wayland-scanner private-code $P/$x.xml $n.c || exit; done"
 
 /*
 #cgo pkg-config: wayland-client xkbcommon

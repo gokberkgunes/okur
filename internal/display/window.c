@@ -18,6 +18,11 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+// cursor-shape-v1.c names the interface of a drawing tablet's pen, for a
+// request that shapes the pen's cursor. okur never sends it: the linker needs
+// only the name, not the tablet protocol's generated code.
+const struct wl_interface zwp_tablet_tool_v2_interface = {"zwp_tablet_tool_v2", 1, 0, NULL, 0, NULL};
+
 typedef struct {
   struct wl_buffer *wl;
   uint32_t *pixels;
