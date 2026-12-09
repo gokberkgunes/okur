@@ -1,6 +1,8 @@
 package reader
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"okur/internal/config"
@@ -327,5 +329,32 @@ func TestNextMarkAtTheEnd(t *testing.T) {
 	a.press("]")
 	if a.msg != "(1 of 2) x" {
 		t.Fatalf("] after moving: %q", a.msg)
+	}
+}
+
+// When the record cannot be saved, the status line says why, and no mark
+// is said to be made or removed.
+func TestMarkSaveErrors(t *testing.T) {
+	a := markApp(t)
+	a.l.scroll = a.l.tops[1]
+	a.press("m")
+	good := a.store
+	a.store = Store{file: filepath.Join(t.TempDir(), "gone", "record.json"), path: good.path}
+	failed := func(what string) {
+		t.Helper()
+		if !strings.Contains(a.msg, "no such file") {
+			t.Fatalf("%s: %q", what, a.msg)
+		}
+	}
+	a.l.scroll = a.l.tops[2]
+	a.press("m")
+	failed("m")
+	a.l.scroll = a.l.tops[1]
+	a.press("m") // on a's line
+	failed("m on a marked line")
+	a.press("bd")
+	failed("d in the list")
+	if len(a.record.Bookmarks) != 1 {
+		t.Fatalf("marks %+v", a.record.Bookmarks)
 	}
 }

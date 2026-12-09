@@ -27,16 +27,17 @@ func (a *App) quickMark() {
 	b := a.newMark()
 	for _, old := range a.record.Bookmarks {
 		if old.Key != "" && !old.Moved && old.Page == b.Page && old.X == b.X && old.Y == b.Y && old.Line == b.Line {
-			a.saveBookmarks(func(bs []Bookmark) []Bookmark {
+			if a.saveBookmarks(func(bs []Bookmark) []Bookmark {
 				return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == old })
-			})
-			a.msg = "Mark " + old.Key + " removed"
+			}) {
+				a.msg = "Mark " + old.Key + " removed"
+			}
 			return
 		}
 	}
 	// The key is chosen under the store's lock: another window may have
 	// taken one meanwhile.
-	a.saveBookmarks(func(bs []Bookmark) []Bookmark {
+	saved := a.saveBookmarks(func(bs []Bookmark) []Bookmark {
 		used := map[string]bool{}
 		for _, b := range bs {
 			used[b.Key] = true
@@ -50,11 +51,13 @@ func (a *App) quickMark() {
 		}
 		return bs
 	})
-	if b.Key == "" {
+	switch {
+	case !saved:
+	case b.Key == "":
 		a.msg = "No free mark: ' then d removes one"
-		return
+	default:
+		a.msg = fmt.Sprintf("Mark %s: page %d", b.Key, b.Page+1)
 	}
-	a.msg = fmt.Sprintf("Mark %s: page %d", b.Key, b.Page+1)
 }
 
 // lineOf is the line of glyph i: its box and text.
@@ -208,14 +211,16 @@ func (a *App) nextMark(dir, count int) {
 }
 
 // saveBookmarks changes the bookmarks under the store's lock, so another
-// window's survive.
-func (a *App) saveBookmarks(edit func([]Bookmark) []Bookmark) {
+// window's survive. It reports whether they were saved; if not, the status
+// line says why.
+func (a *App) saveBookmarks(edit func([]Bookmark) []Bookmark) bool {
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) { r.Bookmarks = edit(r.Bookmarks) })
 	if err != nil {
 		a.msg = err.Error()
-		return
+		return false
 	}
 	a.record = r
+	return true
 }
 
 // section names the outline section a place is in, or "".
@@ -284,8 +289,9 @@ func (a *App) removeBookmark() {
 		return
 	}
 	gone := bs[a.panel.at]
-	a.saveBookmarks(func(bs []Bookmark) []Bookmark {
+	if a.saveBookmarks(func(bs []Bookmark) []Bookmark {
 		return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == gone })
-	})
-	a.msg = "Mark removed: " + a.label(gone)
+	}) {
+		a.msg = "Mark removed: " + a.label(gone)
+	}
 }
