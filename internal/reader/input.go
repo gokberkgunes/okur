@@ -2,7 +2,9 @@ package reader
 
 import (
 	"math"
-
+	"net/url"
+	"os/exec"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -61,11 +63,61 @@ func (a *App) linkAt(page int, p pdf.Point) *pdf.Link {
 	}
 	return nil
 }
+
+// follow opens a link out of the document in the browser. Only web links
+// open: a PDF can name any scheme, and the handlers of the others (file:,
+// smb:, an app's own) can do more than show a page.
+func (a *App) follow(uri string) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		a.msg = "Not opened: " + uri
+		return
+	}
+	if err := a.open(uri); err != nil {
+		a.msg = err.Error()
+		return
+	}
+	a.msg = "Opened " + uri
+}
+
+// browse opens uri with xdg-open, in its own session so it outlives okur.
+// No shell reads the URI.
+func browse(uri string) error {
+	cmd := exec.Command("xdg-open", uri)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
+// pointAt finds the link under the pointer and shapes the cursor: a hand on
+// a link, a cross while selecting a box.
+func (a *App) pointAt() {
+	a.hover = nil
+	inPreview := a.preview != nil && a.my >= float64(a.l.height)/2
+	if !a.dragging && !inPreview && a.my < float64(a.l.height) {
+		page := a.l.pageAt(a.my)
+		a.hover = a.linkAt(page, a.l.point(page, a.mx, a.my))
+	}
+	shape := display.Arrow
+	switch {
+	case a.dragging && a.moved && a.area:
+		shape = display.Cross
+	case a.hover != nil:
+		shape = display.Hand
+	}
+	if a.win != nil {
+		a.win.Cursor(shape)
+	}
+}
 func (a *App) handle(e display.Event) {
 	a.dirty = true
 	if !a.ready {
 		return
 	}
+	defer a.pointAt()
 	if e.Kind == display.Press {
 		a.prefix = ""
 		a.digits = ""
@@ -93,8 +145,12 @@ func (a *App) handle(e display.Event) {
 			return
 		}
 		if e.Key == display.RightButton {
-			a.preview = a.linkAt(page, p)
-			if a.preview == nil && len(a.selection) > 0 {
+			switch l := a.linkAt(page, p); {
+			case l != nil && l.Page >= 0:
+				a.preview = l // where the link goes, in the lower half
+			case l != nil:
+				a.msg = l.URI // a web link's address, not opened
+			case len(a.selection) > 0:
 				a.saveMark()
 			}
 			return
@@ -139,8 +195,10 @@ func (a *App) handle(e display.Event) {
 					if m.Note != "" {
 						a.msg += "   " + m.Note
 					}
-				} else if l := a.linkAt(a.startPage, a.start); l != nil {
+				} else if l := a.linkAt(a.startPage, a.start); l != nil && l.Page >= 0 {
 					a.jump(int(l.Page), l.X, l.Y)
+				} else if l != nil {
+					a.follow(l.URI)
 				}
 			}
 		}

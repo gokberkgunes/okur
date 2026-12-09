@@ -115,9 +115,20 @@ an area, for scanned pages.
 .B click
 on a link follows it.
 .B right-click
-on a link shows where it goes in the lower half;
+on a link in the paper shows where it goes in the lower half;
 .B esc
 closes it.
+.TP
+.B click
+on a web link opens it in your browser, with
+.BR xdg-open .
+Pointing at one shows its address on the status line first.
+Only
+.I http
+and
+.I https
+links open: a PDF can name any program's links, and those can do more
+than show a page.
 .TP
 .B click
 on a highlight selects it: then

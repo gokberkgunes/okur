@@ -28,11 +28,11 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Find text | `/` searches forward and `?` searches backward. Enter submits. `n/N` move forward/backward through matches. A query with a capital letter matches case. All matches are highlighted and counted. Escape clears them. |
 | Select and copy | Drag across text or double-click a word. Ctrl+c copies. Shift+drag selects a rectangular area. |
 | Highlight | `H` or middle-click saves the selection. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |
-| Follow a reference | Click an internal PDF link. Right-click it to preview the destination. Escape dismisses the preview. |
+| Follow a link | Click an internal link to jump. Right-click it to preview the destination; Escape dismisses the preview. Point at a web link to see its address on the status line; click to open it in your browser. Only `http` and `https` links open. |
 | Window | F11 toggles fullscreen. Ctrl+r turns pages dark or light. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
 
 The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Ctrl+r is Zathura’s recolor: dark pages keep the hue of colored figures. Every color is set in the config: highlights, selection, search matches, the status line, and dark pages.
 
 Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 
-This first implementation supports unencrypted PDFs and internal document links. Outline and bookmark panels, password prompts, and exporting annotations into a PDF remain future work.
+This first implementation supports unencrypted PDFs. Outline and bookmark panels and password prompts remain future work.

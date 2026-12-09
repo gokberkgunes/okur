@@ -107,23 +107,30 @@ func TestUnavailableSandboxStopsBeforeParsing(t *testing.T) {
 	}
 }
 
-func testPDF(t *testing.T) *os.File {
+// testPDF writes a one-page PDF saying "okur test", with annots as the
+// page's annotations, objects 6 on.
+func testPDF(t *testing.T, annots ...string) *os.File {
 	t.Helper()
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
 	content := "BT /F 14 Tf 12 80 Td (okur test) Tj ET\n"
-	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content)}
+	refs := ""
+	for i := range annots {
+		refs += fmt.Sprintf(" %d 0 R", 6+i)
+	}
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R /Annots [" + refs + " ] >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content)}
+	objs = append(objs, annots...)
 	var offsets []int
 	for i, obj := range objs {
 		offsets = append(offsets, b.Len())
 		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, obj)
 	}
 	xref := b.Len()
-	fmt.Fprintf(&b, "xref\n0 6\n0000000000 65535 f \n")
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
 	for _, n := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", n)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
 	path := filepath.Join(t.TempDir(), "page.pdf")
 	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
 		t.Fatal(err)
@@ -186,6 +193,35 @@ func TestWorkerRendersAndExtractsText(t *testing.T) {
 		if !slices.Equal(part[y*120:(y+1)*120], full[offset:offset+120]) {
 			t.Fatalf("tile disagrees with page at row %d", y)
 		}
+	}
+}
+func TestLinks(t *testing.T) {
+	link := func(x0, x1 int, action string) string {
+		return fmt.Sprintf("<< /Type /Annot /Subtype /Link /Rect [%d 10 %d 30] /Border [0 0 0] %s >>", x0, x1, action)
+	}
+	c, err := Open(testPDF(t,
+		link(10, 30, "/A << /S /URI /URI (https://example.org/paper?id=1) >>"),
+		link(40, 60, "/Dest [3 0 R /XYZ 0 120 0]"),
+		link(70, 90, "/A << /S /URI /URI (file:///etc/passwd) >>"),
+		link(100, 120, "/A << /S /URI /URI (https://example.org/\\r\\nevil) >>"),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	text, err := c.Text(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range text.Links {
+		got = append(got, fmt.Sprintf("%v %d %q", l.X0, l.Page, l.URI))
+	}
+	// The worker passes every link on; the UI decides which it opens. A URI
+	// with control characters is dropped.
+	want := []string{`10 -1 "https://example.org/paper?id=1"`, `40 0 ""`, `70 -1 "file:///etc/passwd"`}
+	if !slices.Equal(got, want) {
+		t.Fatalf("links %q", got)
 	}
 }
 func TestDarkTiles(t *testing.T) {

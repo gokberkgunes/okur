@@ -45,7 +45,10 @@ func (c *cache) get(k task) (result, bool) {
 }
 func (c *cache) has(k task) bool { return c.items[k] != nil }
 func (c *cache) add(r result) {
-	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*28 + 128
+	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + 128
+	for _, l := range r.text.Links {
+		b += len(l.URI)
+	}
 	if c.items == nil {
 		c.items = make(map[task]*list.Element)
 	}
@@ -95,7 +98,9 @@ type App struct {
 	lastX, lastY                float64
 	area                        bool
 	preview                     *pdf.Link
-	dark                        bool // dark pages
+	hover                       *pdf.Link // the link under the pointer
+	dark                        bool      // dark pages
+	open                        func(uri string) error
 	history, future             []Place
 	prefix                      string
 	hideStatus, reverseQuery    bool
@@ -118,6 +123,7 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 	a.useConfig(cfg)
 	a.hideStatus = !cfg.StatusBar
 	a.dark = cfg.DarkMode
+	a.open = browse
 	a.l.sizes = pages
 	a.zoom = record.Place.Zoom
 	a.rotation = record.Place.Rotation
@@ -314,6 +320,8 @@ func (a *App) draw(c canvas, dpi float64) {
 		}
 	case a.prefix != "":
 		status += "    " + a.digits + a.prefix
+	case a.hover != nil && a.hover.Page < 0 && !a.dragging:
+		status += "    " + a.hover.URI
 	case a.msg != "":
 		status += "    " + a.msg
 	case a.found.query != "":

@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -30,10 +31,22 @@ type Glyph struct {
 	Quad       Quad
 	Code, Line int32
 }
+
+// Link is a link on a page: to Page at (X, Y), or, with Page -1, out of the
+// document to URI.
 type Link struct {
 	X0, Y0, X1, Y1 float32
 	Page           int32
 	X, Y           float32
+	URI            string
+}
+
+// wireLink is a Link as the worker sends it: URI is its URI's length.
+type wireLink struct {
+	X0, Y0, X1, Y1 float32
+	Page           int32
+	X, Y           float32
+	URI            int32
 }
 type Text struct {
 	Glyphs []Glyph
@@ -214,6 +227,7 @@ func writeText(out io.Writer, page int, search bool) error {
 	rc := C.pdf_text(C.int(page), C.int(flag), &t)
 	defer C.free(unsafe.Pointer(t.chars))
 	defer C.free(unsafe.Pointer(t.links))
+	defer C.free(unsafe.Pointer(t.uris))
 	if rc < 0 {
 		return status(out, nativeError())
 	}
@@ -224,7 +238,7 @@ func writeText(out io.Writer, page int, search bool) error {
 		n    int
 		ptr  unsafe.Pointer
 		size int
-	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}} {
+	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}} {
 		if err := binary.Write(out, le, int32(section.n)); err != nil {
 			return err
 		}
@@ -330,7 +344,7 @@ func (c *Client) Render(t Tile) ([]uint32, error) {
 	return px, e
 }
 
-// Text returns a page's glyphs and internal links.
+// Text returns a page's glyphs and links.
 func (c *Client) Text(page int) (Text, error) { return c.text(2, page) }
 
 // Glyphs returns a page's glyphs for the search index. The worker does not
@@ -366,19 +380,53 @@ func (c *Client) text(op int32, page int) (Text, error) {
 	if e != nil {
 		return t, e
 	}
-	t.Links = make([]Link, n)
-	if e = binary.Read(c.out, le, t.Links); e != nil {
+	links := make([]wireLink, n)
+	if e = binary.Read(c.out, le, links); e != nil {
 		return t, e
 	}
-	for _, l := range t.Links {
-		if l.Page < 0 || int(l.Page) >= len(c.Pages) {
-			return Text{}, errors.New("invalid link page")
+	n, e = readCount(c.out, 1<<20)
+	if e != nil {
+		return t, e
+	}
+	uris := make([]byte, n)
+	if _, e = io.ReadFull(c.out, uris); e != nil {
+		return t, e
+	}
+	for _, l := range links {
+		external := l.Page == -1 && l.URI > 0 && int(l.URI) <= len(uris)
+		if !external && (l.Page < 0 || int(l.Page) >= len(c.Pages) || l.URI != 0) {
+			return Text{}, errors.New("invalid link")
 		}
 		for _, v := range []float32{l.X0, l.Y0, l.X1, l.Y1, l.X, l.Y} {
 			if !finite(v) || math.Abs(float64(v)) > 1e7 {
 				return Text{}, errors.New("invalid link geometry")
 			}
 		}
+		link := Link{l.X0, l.Y0, l.X1, l.Y1, l.Page, l.X, l.Y, ""}
+		if external {
+			link.URI = string(uris[:l.URI])
+			uris = uris[l.URI:]
+			if !printable(link.URI) {
+				continue // a URI okur would neither show nor open
+			}
+		}
+		t.Links = append(t.Links, link)
+	}
+	if len(uris) != 0 {
+		return Text{}, errors.New("invalid link")
 	}
 	return t, nil
+}
+
+// printable reports whether s is UTF-8 without control characters.
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			return false
+		}
+	}
+	return true
 }

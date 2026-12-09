@@ -164,7 +164,7 @@ int pdf_tile(int n, float scale, int rotation, int x, int y, int w, int h,
 static point local(fz_point p, fz_rect b) {
   return (point){p.x - b.x0, p.y - b.y0};
 }
-// pdf_text extracts page n's text and links. For the search index it skips
+// pdf_text extracts page n's text and links, internal and external. For the search index it skips
 // the links, and reads a page that is not loaded in one pass without keeping
 // it: indexing every page must not push out the pages being read.
 int pdf_text(int n, int search, text_info *out) {
@@ -219,8 +219,24 @@ int pdf_text(int n, int search, text_info *out) {
     if (count && !(out->links = calloc(count, sizeof(link_info))))
       fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory");
     for (fz_link *l = links; l; l = l->next) {
-      if (!l->uri || fz_is_external_link(ctx, l->uri))
+      if (!l->uri)
         continue;
+      if (fz_is_external_link(ctx, l->uri)) {
+        size_t len = strlen(l->uri);
+        if (len == 0 || len > 4096 || out->uris_n + len > 1 << 20)
+          continue;
+        char *p = realloc(out->uris, out->uris_n + len);
+        if (!p)
+          fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory");
+        out->uris = p;
+        memcpy(out->uris + out->uris_n, l->uri, len);
+        out->uris_n += len;
+        out->links[out->links_n++] =
+            (link_info){l->rect.x0 - bounds.x0, l->rect.y0 - bounds.y0,
+                        l->rect.x1 - bounds.x0, l->rect.y1 - bounds.y0,
+                        -1, 0, 0, (int32_t)len};
+        continue;
+      }
       float x = 0, y = 0;
       fz_location loc = fz_resolve_link(ctx, doc, l->uri, &x, &y);
       if (loc.page < 0)
@@ -232,7 +248,8 @@ int pdf_text(int n, int search, text_info *out) {
                                                l->rect.y1 - bounds.y0,
                                                dest,
                                                isfinite(x) ? x : 0,
-                                               isfinite(y) ? y : 0};
+                                               isfinite(y) ? y : 0,
+                                               0};
     }
   }
   fz_always(ctx) {
