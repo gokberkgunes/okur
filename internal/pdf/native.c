@@ -100,8 +100,39 @@ int pdf_size(int n, float *w, float *h) {
   fz_catch(ctx) return failed();
   return 0;
 }
+// recolor turns a tile dark, as MuPDF's own viewer does: each pixel's
+// lightness is turned around and its hue kept, so a red curve stays red. Then
+// black becomes the paper color and white the ink color. Pixels are B, G, R,
+// A bytes; colors are 0xRRGGBB. Most of a page is white paper, which takes
+// one comparison.
+static void recolor(unsigned char *p, size_t n, unsigned ink,
+                    unsigned paper) {
+  // ramp[c][v + 255] is channel c at value v, clamped to 0..255 first.
+  unsigned char ramp[3][766];
+  for (int c = 0; c < 3; c++) {
+    int from = paper >> (8 * c) & 255, to = ink >> (8 * c) & 255;
+    for (int v = -255; v <= 510; v++) {
+      int x = v < 0 ? 0 : v > 255 ? 255 : v;
+      ramp[c][v + 255] = from + (to - from) * x / 255;
+    }
+  }
+  uint32_t white = 0xffffffff, dark = 0xff000000 | paper;
+  for (size_t i = 0; i < n; i++, p += 4) {
+    uint32_t px;
+    memcpy(&px, p, 4);
+    if (px == white) {
+      memcpy(p, &dark, 4);
+      continue;
+    }
+    int b = p[0], g = p[1], r = p[2];
+    int d = 255 - 2 * ((r * 77 + g * 150 + b * 29 + 128) >> 8) + 255;
+    p[0] = ramp[0][b + d];
+    p[1] = ramp[1][g + d];
+    p[2] = ramp[2][r + d];
+  }
+}
 int pdf_tile(int n, float scale, int rotation, int x, int y, int w, int h,
-             unsigned char *pixels) {
+             int dark, unsigned ink, unsigned paper, unsigned char *pixels) {
   fz_pixmap *pix = NULL;
   fz_device *dev = NULL;
   fz_var(pix);
@@ -120,6 +151,8 @@ int pdf_tile(int n, float scale, int rotation, int x, int y, int w, int h,
     fz_run_display_list(ctx, page->list, dev, m, fz_rect_from_irect(tile),
                         NULL);
     fz_close_device(ctx, dev);
+    if (dark)
+      recolor(pixels, (size_t)w * h, ink, paper);
   }
   fz_always(ctx) {
     fz_drop_device(ctx, dev);

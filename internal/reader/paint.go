@@ -27,8 +27,10 @@ func (c canvas) rect(x, y, w, h int, color uint32) {
 }
 
 // overlay tints the transformed quadrilateral by scanline, keeping slanted
-// baselines. color multiplies, as a highlighter on paper.
-func (c canvas) overlay(l *layout, page int, q pdf.Quad, color uint32) {
+// baselines. On a light page color multiplies, as a highlighter on paper; on
+// a dark page it is laid over at three eighths, as multiplying dark paper
+// would barely show.
+func (c canvas) overlay(l *layout, page int, q pdf.Quad, color uint32, dark bool) {
 	ox, oy := l.origin(page)
 	var xs, ys [4]float64
 	for i, p := range []pdf.Point{q.UL, q.UR, q.LR, q.LL} {
@@ -58,7 +60,11 @@ func (c canvas) overlay(l *layout, page int, q pdf.Quad, color uint32) {
 		for x := max(0, int(math.Ceil(lo-.5))); x < min(c.w, int(math.Ceil(hi-.5))); x++ {
 			p := row[x]
 			r, g, b := int(p>>16&255), int(p>>8&255), int(p&255)
-			r, g, b = r*(cr+1)>>8, g*(cg+1)>>8, b*(cb+1)>>8
+			if dark {
+				r, g, b = r+(cr-r)*3/8, g+(cg-g)*3/8, b+(cb-b)*3/8
+			} else {
+				r, g, b = r*(cr+1)>>8, g*(cg+1)>>8, b*(cb+1)>>8
+			}
 			row[x] = 0xff000000 | uint32(r)<<16 | uint32(g)<<8 | uint32(b)
 		}
 	}

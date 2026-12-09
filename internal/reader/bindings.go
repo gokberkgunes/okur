@@ -59,6 +59,9 @@ func (a *App) reload() {
 	if c.StatusBar != a.cfg.StatusBar {
 		a.hideStatus = !c.StatusBar
 	}
+	if c.DarkMode != a.cfg.DarkMode {
+		a.dark = c.DarkMode
+	}
 	a.useConfig(c)
 }
 
@@ -199,6 +202,8 @@ func (a *App) normalKey(e display.Event) {
 		a.hideStatus = !a.hideStatus
 	case "toggle_fullscreen":
 		a.win.ToggleFullscreen()
+	case "toggle_dark_mode":
+		a.dark = !a.dark
 	case "find_forward", "find_backward":
 		a.query = ""
 		a.editing = true

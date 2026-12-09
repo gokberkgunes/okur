@@ -88,6 +88,13 @@ Middle-click does too.
 .B ctrl-c
 copy the selection.
 .TP
+.B ctrl-r
+pages dark or light, as zathura's recolor: the paper and the text take
+.B dark_background
+and
+.BR dark_text ,
+and colored figures keep their hue.
+.TP
 .B B
 status line on or off.
 .TP
@@ -176,6 +183,9 @@ processes rendering pages at once, 1 to 4.
 More: faster far jumps and zoom, more CPU.
 Counts at the next start.
 .TP
+.B dark_mode = false
+pages start dark.
+.TP
 .B highlight_colors = #ffe555 #aaffbf #ffaacc
 highlight colors, up to 16:
 .B H
@@ -197,6 +207,11 @@ around the pages.
 .TQ
 .B statusbar_text = #f1f1ef
 the status line.
+.TP
+.B dark_background = #1e1f21
+.TQ
+.B dark_text = #dcdad5
+a dark page's paper and text.
 .TP
 .B [keys]
 last: an action, then its keys:

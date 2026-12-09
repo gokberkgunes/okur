@@ -29,9 +29,9 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Select and copy | Drag across text or double-click a word. Ctrl+c copies. Shift+drag selects a rectangular area. |
 | Highlight | `H` or middle-click saves the selection. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. Enter saves a note. |
 | Follow a reference | Click an internal PDF link. Right-click it to preview the destination. Escape dismisses the preview. |
-| Window | F11 toggles fullscreen. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
+| Window | F11 toggles fullscreen. Ctrl+r turns pages dark or light. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
 
-The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Every color is set in the config: highlights, selection, search matches, and the status line.
+The normal reading layout follows your Zathura choices where the viewers disagree on Space and the arrows. Plain Backspace follows Sioyek’s jump history, while a numeric prefix selects Zathura’s percentage zoom. Ctrl+r is Zathura’s recolor: dark pages keep the hue of colored figures. Every color is set in the config: highlights, selection, search matches, the status line, and dark pages.
 
 Reading positions and highlights are stored under `$XDG_STATE_HOME/okur` (default `~/.local/state/okur`). Records are keyed by the SHA-256 of the document so a rename preserves annotations. Highlights are saved immediately. Reading position is also saved on normal close. The source PDF is opened read-only.
 

@@ -83,7 +83,8 @@ type App struct {
 	shown, wasShown             map[view]bool
 	shownScroll, shownScale     float64
 	shownRotation               int
-	waiting, partial            int // main-view pages not yet whole, last frame
+	shownTone                   pdf.Tile // the colors last shown: Dark, Ink, Paper
+	waiting, partial            int      // main-view pages not yet whole, last frame
 	workerErr                   error
 	selection                   []Mark
 	dragging, moved             bool
@@ -94,6 +95,7 @@ type App struct {
 	lastX, lastY                float64
 	area                        bool
 	preview                     *pdf.Link
+	dark                        bool // dark pages
 	history, future             []Place
 	prefix                      string
 	hideStatus, reverseQuery    bool
@@ -115,6 +117,7 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 	a := &App{store: store, record: record, dirty: true, render: newRenderer(), planned: make(map[task]int), shown: make(map[view]bool), wasShown: make(map[view]bool)}
 	a.useConfig(cfg)
 	a.hideStatus = !cfg.StatusBar
+	a.dark = cfg.DarkMode
 	a.l.sizes = pages
 	a.zoom = record.Place.Zoom
 	a.rotation = record.Place.Rotation
@@ -220,10 +223,12 @@ func (a *App) beginPlan() {
 	// jump of half a screen or more (J, K, d, Space, G, a link) pages appear
 	// whole.
 	leap := math.Abs(a.l.scroll-a.shownScroll) >= float64(a.l.height)/2
-	if leap || a.l.scale != a.shownScale || a.l.rotation != a.shownRotation {
+	t := a.tileAt(&a.l, 0, 0, 0).tile
+	tone := pdf.Tile{Dark: t.Dark, Ink: t.Ink, Paper: t.Paper}
+	if leap || a.l.scale != a.shownScale || a.l.rotation != a.shownRotation || tone != a.shownTone {
 		clear(a.wasShown)
 	}
-	a.shownScroll, a.shownScale, a.shownRotation = a.l.scroll, a.l.scale, a.l.rotation
+	a.shownScroll, a.shownScale, a.shownRotation, a.shownTone = a.l.scroll, a.l.scale, a.l.rotation, tone
 }
 
 // prefetchPage requests a page the reader is on or may move to. A page of up
@@ -346,36 +351,59 @@ func columnWidth(w int) int {
 }
 func (a *App) tileAt(l *layout, page, x, y int) task {
 	_, _, w, h := l.frame(page)
-	return task{tile: pdf.Tile{Page: int32(page), Scale: float32(l.scale), Rotation: int32(l.rotation), X: int32(x), Y: int32(y), W: int32(min(columnWidth(w), w-x)), H: int32(min(pdf.TileHeight, h-y))}}
+	t := pdf.Tile{Page: int32(page), Scale: float32(l.scale), Rotation: int32(l.rotation), X: int32(x), Y: int32(y), W: int32(min(columnWidth(w), w-x)), H: int32(min(pdf.TileHeight, h-y))}
+	if a.dark {
+		t.Dark, t.Ink, t.Paper = 1, a.cfg.DarkInk, a.cfg.DarkPaper
+	}
+	return task{tile: t}
 }
 
-// paintFallback draws a page from tiles cached at another zoom while the
-// current zoom renders. It uses the zoom that covers most of the visible page.
+// paper is the color of a page not drawn yet.
+func (a *App) paper() uint32 {
+	if a.dark {
+		return 0xff000000 | a.cfg.DarkPaper
+	}
+	return 0xffffffff
+}
+
+// paintFallback draws a page from tiles cached at another zoom, or in the
+// other colors, while the page renders. It uses the rendering that covers
+// most of the visible page, in the current colors if two cover as much.
 func (a *App) paintFallback(c canvas, l *layout, page int) {
 	ox, oy, w, h := l.frame(page)
 	clip := [4]int{max(0, ox), max(0, oy), min(c.w, ox+w), min(c.h, oy+h)}
+	type look struct {
+		scale      float32
+		dark       int32
+		ink, paper uint32
+	}
+	now := a.tileAt(l, page, 0, 0).tile
+	current := look{now.Scale, now.Dark, now.Ink, now.Paper}
+	lookOf := func(t pdf.Tile) look { return look{t.Scale, t.Dark, t.Ink, t.Paper} }
 	usable := func(k task, e *list.Element) bool {
 		t := k.tile
-		return !k.text && int(t.Page) == page && int(t.Rotation) == l.rotation && t.Scale != float32(l.scale) && e.Value.(cached).result.err == nil
+		return !k.text && !k.index && int(t.Page) == page && int(t.Rotation) == l.rotation && lookOf(t) != current && e.Value.(cached).result.err == nil
 	}
-	cover := make(map[float32]int)
+	cover := make(map[look]int)
 	for k, e := range a.cache.items {
 		if usable(k, e) {
 			x0, y0, x1, y1 := scaledBounds(k.tile, l.scale, ox, oy, clip)
-			cover[k.tile.Scale] += max(0, x1-x0) * max(0, y1-y0)
+			cover[lookOf(k.tile)] += max(0, x1-x0) * max(0, y1-y0)
 		}
 	}
-	best, most := float32(0), 0
-	for s, n := range cover {
-		if n > most || n == most && s > best {
-			best, most = s, n
+	colors := func(k look) bool { k.scale = current.scale; return k == current }
+	var best look
+	most := 0
+	for k, n := range cover {
+		if n > most || n == most && (colors(k) && !colors(best) || colors(k) == colors(best) && k.scale > best.scale) {
+			best, most = k, n
 		}
 	}
 	if most == 0 {
 		return
 	}
 	for k, e := range a.cache.items {
-		if usable(k, e) && k.tile.Scale == best {
+		if usable(k, e) && lookOf(k.tile) == best {
 			c.scaled(k.tile, e.Value.(cached).result.pixels, l.scale, ox, oy, clip)
 		}
 	}
@@ -419,7 +447,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		// it shows an earlier rendering at another zoom, rescaled. A page already
 		// on screen keeps drawing as scrolling reveals new tiles.
 		if !complete {
-			c.rect(ox, oy, w, h, 0xffffffff) // blank paper until the page is drawn
+			c.rect(ox, oy, w, h, a.paper()) // blank paper until the page is drawn
 			a.paintFallback(c, l, i)
 			if pane == 0 && a.wasShown[view{pane, i}] {
 				a.partial++
@@ -448,7 +476,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		for _, m := range a.record.Highlights {
 			if m.Page == i {
 				for _, q := range m.Quads {
-					c.overlay(l, i, q, a.highlightColor(m))
+					c.overlay(l, i, q, a.highlightColor(m), a.dark)
 				}
 			}
 		}
@@ -456,7 +484,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		for _, m := range a.selection {
 			if m.Page == i {
 				for _, q := range m.Quads {
-					c.overlay(l, i, q, a.cfg.Selection)
+					c.overlay(l, i, q, a.cfg.Selection, a.dark)
 				}
 			}
 		}

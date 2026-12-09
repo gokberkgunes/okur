@@ -20,11 +20,14 @@ type Config struct {
 	ScrollStep int                 // screen pixels h, j, k and l move
 	ZoomStep   int                 // percent + and - zoom
 	Workers    int                 // processes rendering pages at once, 1 to 4
+	DarkMode   bool                // pages start dark
 	Highlights []uint32            // highlight colors, which c cycles through
 	Selection  uint32              // the selection's color
 	Search     uint32              // search matches' color
 	Background uint32              // around the pages
 	Bar, Text  uint32              // the status line and its text
+	DarkPaper  uint32              // a dark page's paper
+	DarkInk    uint32              // a dark page's text
 	Keys       map[string][]string // each action's keys
 }
 
@@ -32,7 +35,7 @@ type Config struct {
 var Actions = []string{
 	"pan_left", "pan_right", "scroll_up", "scroll_down", "screen_up", "screen_down", "half_up", "half_down",
 	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
-	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen",
+	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "edit_note", "cycle_color",
 }
@@ -43,7 +46,7 @@ var Actions = []string{
 func Default() Config {
 	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2,
 		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80,
-		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, Keys: map[string][]string{
+		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
 			"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
 			"half_up": {"Shift+Space"}, "half_down": {"Space"},
@@ -52,7 +55,7 @@ func Default() Config {
 			"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
 			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
-			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"},
+			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
@@ -123,11 +126,11 @@ func Load(path string) (Config, error) {
 			continue
 		}
 		switch k {
-		case "statusbar":
+		case "statusbar", "dark_mode":
 			if v != "true" && v != "false" {
 				return c, bad(k)
 			}
-			c.StatusBar = v == "true"
+			*map[string]*bool{"statusbar": &c.StatusBar, "dark_mode": &c.DarkMode}[k] = v == "true"
 		case "highlight_colors":
 			c.Highlights = nil
 			for _, f := range strings.Fields(v) {
@@ -140,13 +143,13 @@ func Load(path string) (Config, error) {
 			if len(c.Highlights) == 0 {
 				return c, bad(k)
 			}
-		case "selection_color", "search_color", "background", "statusbar_background", "statusbar_text":
+		case "selection_color", "search_color", "background", "statusbar_background", "statusbar_text", "dark_background", "dark_text":
 			color, ok := hex(v)
 			if !ok {
 				return c, bad(k)
 			}
 			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "background": &c.Background,
-				"statusbar_background": &c.Bar, "statusbar_text": &c.Text}[k] = color
+				"statusbar_background": &c.Bar, "statusbar_text": &c.Text, "dark_background": &c.DarkPaper, "dark_text": &c.DarkInk}[k] = color
 		case "scroll_step", "zoom_step", "workers":
 			limit := map[string]int{"scroll_step": 10000, "zoom_step": 400, "workers": 4}[k]
 			i, err := strconv.Atoi(v)

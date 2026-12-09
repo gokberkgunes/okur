@@ -49,11 +49,16 @@ const (
 )
 const maxPages = 100000
 
+// Tile is a region of a page at a scale. Dark tiles have their lightness
+// turned around and run from Paper (black) to Ink (white), both 0xRRGGBB.
 type Tile struct {
 	Page                 int32
 	Scale                float32
 	Rotation, X, Y, W, H int32
+	Dark                 int32
+	Ink, Paper           uint32
 }
+
 type request struct {
 	Op int32
 	Tile
@@ -63,7 +68,8 @@ var le = binary.LittleEndian
 
 func finite(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }
 func (t Tile) valid() bool {
-	return finite(t.Scale) && t.Scale > 0 && t.Scale <= 32 && t.Rotation >= 0 && t.Rotation < 4 && t.W > 0 && t.W <= MaxTileWidth && t.H > 0 && t.H <= TileHeight && t.X >= 0 && t.X <= 1<<27 && t.Y >= 0 && t.Y <= 1<<27
+	colors := t.Dark == 1 && t.Ink <= 0xffffff && t.Paper <= 0xffffff || t.Dark == 0 && t.Ink == 0 && t.Paper == 0
+	return finite(t.Scale) && t.Scale > 0 && t.Scale <= 32 && t.Rotation >= 0 && t.Rotation < 4 && t.W > 0 && t.W <= MaxTileWidth && t.H > 0 && t.H <= TileHeight && t.X >= 0 && t.X <= 1<<27 && t.Y >= 0 && t.Y <= 1<<27 && colors
 }
 func (c Size) valid() bool {
 	return finite(c.W) && finite(c.H) && c.W > 0 && c.H > 0 && c.W <= 1e6 && c.H <= 1e6
@@ -183,7 +189,7 @@ func Worker() error {
 				return errors.New("invalid tile request")
 			}
 			data := make([]byte, 4*q.W*q.H)
-			rc := C.pdf_tile(C.int(q.Page), C.float(q.Scale), C.int(q.Rotation), C.int(q.X), C.int(q.Y), C.int(q.W), C.int(q.H), (*C.uchar)(unsafe.Pointer(&data[0])))
+			rc := C.pdf_tile(C.int(q.Page), C.float(q.Scale), C.int(q.Rotation), C.int(q.X), C.int(q.Y), C.int(q.W), C.int(q.H), C.int(q.Dark), C.uint(q.Ink), C.uint(q.Paper), (*C.uchar)(unsafe.Pointer(&data[0])))
 			if rc < 0 {
 				err = status(out, nativeError())
 			} else if err = status(out, nil); err == nil {

@@ -326,7 +326,7 @@ func (a *App) paintHits(c canvas, l *layout, page int) {
 			continue
 		}
 		for _, q := range m.Quads {
-			c.overlay(l, page, q, a.cfg.Search)
+			c.overlay(l, page, q, a.cfg.Search, a.dark)
 		}
 	}
 }

@@ -216,3 +216,73 @@ func TestWorkersShareThePlan(t *testing.T) {
 		}
 	}
 }
+
+// twoTone renders light tiles gray and dark ones navy.
+type twoTone struct{ flatSource }
+
+const lightTone, darkTone = 0xffc0c0c0, 0xff102030
+
+func (s twoTone) Render(t pdf.Tile) ([]uint32, error) {
+	s.renders[t]++
+	px := make([]uint32, t.W*t.H)
+	for i := range px {
+		px[i] = lightTone
+		if t.Dark == 1 {
+			px[i] = darkTone
+		}
+	}
+	return px, nil
+}
+
+// Dark mode swaps whole pages: the light page stays until the dark one is
+// drawn, and going back to light shows the light pages at once.
+func TestDarkModeSwapsWholePages(t *testing.T) {
+	src := twoTone{flatSource{make(map[pdf.Tile]int)}}
+	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{Place: Place{Zoom: 1}}, config.Default())
+	c := canvas{make([]uint32, 900*720), 900, 720}
+	tones := func() (light, dark, other int) {
+		ox, oy, w, h := a.l.frame(0)
+		for y := max(0, oy); y < min(a.l.height, oy+h); y++ {
+			for x := max(0, ox); x < min(c.w, ox+w); x++ {
+				switch c.pix[y*c.w+x] {
+				case lightTone:
+					light++
+				case darkTone:
+					dark++
+				default:
+					other++
+				}
+			}
+		}
+		return
+	}
+	step := func() bool {
+		a.draw(c, 1)
+		if light, dark, other := tones(); min(light, 1)+min(dark, 1)+min(other, 1) > 1 {
+			t.Fatalf("page drawn in part: %d light, %d dark, %d other", light, dark, other)
+		}
+		next, ok := a.render.take(-1)
+		if ok {
+			a.render.finish(perform(src, next))
+			a.collect()
+		}
+		return ok
+	}
+	for step() {
+	}
+	a.key(typed('r', 1))
+	a.draw(c, 1)
+	if light, _, _ := tones(); light == 0 {
+		t.Fatal("dark mode blanked the page while it renders")
+	}
+	for step() {
+	}
+	if _, dark, _ := tones(); dark == 0 {
+		t.Fatal("page not dark")
+	}
+	a.key(typed('r', 1))
+	a.draw(c, 1)
+	if light, _, _ := tones(); light == 0 || len(a.plan[0]) != 0 {
+		t.Fatal("light pages not shown at once from the cache")
+	}
+}

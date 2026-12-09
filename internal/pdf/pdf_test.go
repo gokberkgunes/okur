@@ -188,6 +188,37 @@ func TestWorkerRendersAndExtractsText(t *testing.T) {
 		}
 	}
 }
+func TestDarkTiles(t *testing.T) {
+	c, err := Open(testPDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	light, err := c.Render(Tile{Scale: 1, W: 160, H: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dark, err := c.Render(Tile{Scale: 1, W: 160, H: 120, Dark: 1, Ink: 0xd0c8c0, Paper: 0x102030})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ink := false
+	for i, p := range light {
+		switch {
+		case p == 0xffffffff && dark[i] != 0xff102030:
+			t.Fatalf("white paper became %x", dark[i])
+		case p == 0xff000000 && dark[i] != 0xffd0c8c0:
+			t.Fatalf("black ink became %x", dark[i])
+		}
+		ink = ink || p == 0xff000000
+	}
+	if !ink {
+		t.Fatal("no black ink on the test page")
+	}
+	if _, err := c.Render(Tile{Scale: 1, W: 160, H: 120, Dark: 0, Ink: 1}); err == nil {
+		t.Fatal("light tile with colors accepted")
+	}
+}
 func TestRejectOversizedReply(t *testing.T) {
 	var b bytes.Buffer
 	binary.Write(&b, le, int32(131073))
