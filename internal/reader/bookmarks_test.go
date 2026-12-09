@@ -102,12 +102,11 @@ func TestMarkList(t *testing.T) {
 	a.handle(display.Event{Kind: display.Motion, X: 30, Y: 37})
 	a.press("m")
 	a.l.scroll = a.l.tops[2]
-	a.press("Mmethods")
-	a.handle(typed(0xff0d, 0))
+	a.press("m")
 	a.l.scroll = 0
 	a.press("b")
 	rows := a.rows()
-	if len(rows) != 2 || rows[0].sign != "a" || rows[0].text != "p2 second" || rows[1].sign != "•" || rows[1].text != "methods" || rows[1].page != "p.3" {
+	if len(rows) != 2 || rows[0].sign != "a" || rows[0].text != "p2 second" || rows[1].sign != "b" || rows[1].page != "p.3" {
 		t.Fatalf("rows %+v", rows)
 	}
 	history := len(a.history)
@@ -128,16 +127,10 @@ func TestMarkList(t *testing.T) {
 	if a.l.scroll != 0 {
 		t.Fatal("no way back from the list")
 	}
-	// e renames, dh removes; the list stays.
-	a.press("bje")
-	for range "methods" {
-		a.handle(typed(0xff08, 0))
-	}
-	a.press("results")
-	a.handle(typed(0xff0d, 0))
-	a.press("kdh")
-	if r, _ := a.store.load(); len(r.Bookmarks) != 1 || r.Bookmarks[0].Name != "results" || a.panel.kind != bookmarkPanel {
-		t.Fatalf("after rename and remove %+v", r.Bookmarks)
+	// dh removes; the list stays.
+	a.press("bdh")
+	if r, _ := a.store.load(); len(r.Bookmarks) != 1 || a.panel.kind != bookmarkPanel {
+		t.Fatalf("after remove %+v", r.Bookmarks)
 	}
 }
 

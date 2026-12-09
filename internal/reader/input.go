@@ -268,13 +268,8 @@ func (a *App) setView(zoom float64, rotation int, x, y float64) {
 func (a *App) key(e display.Event) {
 	k := e.Key
 	if k == 0xff1b {
-		if a.naming && a.panel.kind != noPanel {
-			a.naming, a.renaming = false, nil // leave the list open
-			return
-		}
 		a.backOut()
 		a.closeMarkMenu()
-		a.naming, a.renaming = false, nil
 		a.selectedID = ""
 		a.prefix = ""
 		a.editingNote = false
@@ -290,21 +285,17 @@ func (a *App) key(e display.Event) {
 		a.menuKey(e)
 		return
 	}
-	if a.editing || a.editingNote || a.naming {
+	if a.editing || a.editingNote {
 		if e.Mods&^2 != 0 {
 			return
 		}
 		field := &a.query
 		if a.editingNote {
 			field = &a.note
-		} else if a.naming {
-			field = &a.bookmarkName
 		}
 		switch k {
 		case 0xff0d:
-			if a.naming {
-				a.finishNaming()
-			} else if a.editingNote {
+			if a.editingNote {
 				a.editingNote = false
 				a.changeMark('e')
 			} else {

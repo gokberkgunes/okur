@@ -35,14 +35,12 @@ type Mark struct {
 	Moved bool `json:",omitempty"`
 }
 
-// Bookmark is a marked line: a quickmark has a Key, the character typed
-// after m; a named bookmark has a Name. Line is the line's box in page
-// coordinates, (X, Y) its corner, and Text its text. A mark made where no
+// Bookmark is a marked line, its Key the letter m gave it. Line is the
+// line's box in page coordinates, (X, Y) its corner, and Text its text. A mark made where no
 // text was has only its place, the top of the view, at (X, Y). Moved marks
 // came from an earlier version of the PDF and are not found in this one yet.
 type Bookmark struct {
 	Key   string `json:",omitempty"`
-	Name  string `json:",omitempty"`
 	Page  int
 	X, Y  float64
 	Line  pdf.Quad

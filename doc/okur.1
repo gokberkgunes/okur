@@ -131,13 +131,6 @@ closes.
 .B \(aq\(aq
 goes back, as in lf.
 .TP
-.B M
-marks the line with a name, as sioyek's bookmarks;
-.B enter
-alone leaves it unnamed.
-Its sign in the margin is
-.BR \(bu .
-.TP
 .B ] [
 the next, the previous mark, as neovim's
 .B :cnext
@@ -150,8 +143,7 @@ The status line counts them:
 .TP
 .B b
 every mark at the bottom of the window, in the order they come in the
-paper, as neovim's quickfix list: the sign, the page and the line, or the
-name.
+paper, as neovim's quickfix list: the letter, the page and the line.
 The page above shows the mark under the cursor as it moves.
 .B enter
 or
@@ -159,8 +151,6 @@ or
 keeps the place,
 .B esc
 goes back to where the list was opened,
-.B e
-renames,
 .B delete
 or
 .B dh

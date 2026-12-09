@@ -52,7 +52,7 @@ func (a *App) rows() []row {
 		}
 	case bookmarkPanel:
 		for _, b := range a.listed() {
-			rows = append(rows, row{sign: sign(b), text: a.label(b), page: fmt.Sprint("p.", b.Page+1)})
+			rows = append(rows, row{sign: b.Key, text: a.label(b), page: fmt.Sprint("p.", b.Page+1)})
 		}
 	}
 	return rows
@@ -148,10 +148,6 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 		if p.kind == bookmarkPanel {
 			a.removeBookmark()
 		}
-	case "edit_note":
-		if bs := a.listed(); p.kind == bookmarkPanel && p.at < len(bs) {
-			a.startNaming(&bs[p.at])
-		}
 	case "quit":
 		a.quit = true
 	}
@@ -244,9 +240,9 @@ func (a *App) paintPanel(c canvas, u ui) {
 	title := "OUTLINE"
 	switch {
 	case p.kind == bookmarkPanel && len(rows) == 0:
-		title = "MARKS    none yet: m marks the line under the pointer, M names one"
+		title = "MARKS    none yet: m marks the line under the pointer"
 	case p.kind == bookmarkPanel:
-		title = fmt.Sprintf("MARKS %d    Return keeps, Esc goes back, e renames, Delete removes", len(rows))
+		title = fmt.Sprintf("MARKS %d    Return keeps, Esc goes back, Delete removes", len(rows))
 	case !a.outlined:
 		title += "    reading..."
 	case len(rows) == 0:

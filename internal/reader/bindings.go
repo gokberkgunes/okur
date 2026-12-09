@@ -227,8 +227,6 @@ func (a *App) normalKey(e display.Event) {
 		a.markMenu = markMenu{open: true}
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
-	case "add_bookmark":
-		a.startNaming(nil)
 	case "next_mark":
 		a.nextMark(1, count)
 	case "previous_mark":

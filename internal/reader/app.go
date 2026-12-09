@@ -108,11 +108,7 @@ type App struct {
 	outline                     []pdf.Entry
 	outlined                    bool // the outline has come
 	markMenu                    markMenu
-	naming                      bool // a bookmark's name is being typed
-	bookmarkName                string
-	renaming                    *Bookmark // the mark being renamed; nil for a new one
-	namingMark                  Bookmark  // the new mark being named
-	pointerIn                   bool      // the pointer is in the window
+	pointerIn                   bool // the pointer is in the window
 	open                        func(uri string) error
 	history, future             []Place
 	prefix                      string
@@ -290,7 +286,7 @@ func (a *App) restore(p Place) {
 func (a *App) draw(c canvas, dpi float64) {
 	u := a.uiAt(dpi)
 	bar := u.line + 2*u.pad
-	if a.hideStatus && !a.editing && !a.editingNote && !a.naming && !a.markMenu.open {
+	if a.hideStatus && !a.editing && !a.editingNote && !a.markMenu.open {
 		bar = 0
 	}
 	h := max(1, c.h-bar)
@@ -341,8 +337,6 @@ func (a *App) draw(c canvas, dpi float64) {
 	switch {
 	case a.markMenu.open:
 		status += "    MARKS: j k move, Return jumps, d removes, Esc closes"
-	case a.naming:
-		status += "    NAME: " + a.bookmarkName + "_"
 	case a.editingNote:
 		status += "    NOTE: " + a.note
 	case a.editing:

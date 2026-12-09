@@ -12,9 +12,9 @@ import (
 
 // Marks are lines. m marks the line under the pointer, or, with the pointer
 // off the pages, the first whole line in view, as a quickmark: the first
-// free key of a to z, then A to Z. m on a marked line removes its mark. M
-// marks the line with a name, as sioyek's bookmarks. A marked line is
-// underlined in mark_color, its key in the margin, as a sign in neovim.
+// free key of a to z, then A to Z. m on a marked line removes its mark. A
+// marked line is underlined in mark_color, its key in the margin, as a sign
+// in neovim.
 //
 // ' or ` opens the mark menu, the quickmarks in a box in the middle, as lf
 // lists its marks: a cursor moves through them, Return jumps, d removes, and
@@ -220,7 +220,7 @@ func (a *App) nextMark(dir, count int) {
 	n := max(1, count)
 	switch {
 	case len(bs) == 0:
-		a.msg = "No marks: m marks a line, M names one"
+		a.msg = "No marks: m marks a line"
 	case dir > 0 && below == len(bs):
 		a.msg = "No mark below"
 	case dir < 0 && above < 0:
@@ -276,15 +276,6 @@ func (a *App) section(page int, y float64) string {
 	return ""
 }
 
-// sign is a mark's character in the margin and the lists: its key, or • for
-// a named mark.
-func sign(b Bookmark) string {
-	if b.Key != "" {
-		return b.Key
-	}
-	return "•"
-}
-
 // paintBookmarks underlines the marked lines of page in mark_color, px
 // screen pixels thick, each with its sign in the margin in the UI font, on
 // about the line's baseline.
@@ -296,7 +287,7 @@ func (a *App) paintBookmarks(c canvas, l *layout, page, px int, u ui) {
 		}
 		x0, y0, x1, y1 := screenBox(l, page, []pdf.Quad{b.Line})
 		c.rect(int(x0), int(y1)+px, int(x1-x0), 2*px, color)
-		s := sign(b)
+		s := b.Key
 		c.text(u, s, int(x0)-4*px-u.f.Width(s), int(y1-(y1-y0)/5)-u.f.Ascent(), color)
 	}
 }
@@ -353,47 +344,9 @@ func (a *App) paintMarkBox(c canvas, u ui) {
 	}
 }
 
-// startNaming asks for a mark's name on the status line: a new mark, on the
-// line newMark finds, or old's new name. Return alone leaves a new mark
-// unnamed: the lists show its line.
-func (a *App) startNaming(old *Bookmark) {
-	a.naming, a.renaming = true, old
-	a.bookmarkName = ""
-	if old != nil {
-		a.bookmarkName = old.Name
-	} else {
-		a.namingMark = a.newMark()
-	}
-}
-
-// finishNaming saves the mark the status line named.
-func (a *App) finishNaming() {
-	a.naming = false
-	name, old, b := a.bookmarkName, a.renaming, a.namingMark
-	a.renaming = nil
-	b.Name = name
-	a.saveBookmarks(func(bs []Bookmark) []Bookmark {
-		if old == nil {
-			return append(bs, b)
-		}
-		for i := range bs {
-			if bs[i] == *old {
-				bs[i].Name = name
-			}
-		}
-		return bs
-	})
-	if old == nil {
-		a.msg = "Marked: " + a.label(b)
-	}
-}
-
-// label is what the lists show for a mark: its name, its line, or its
-// section or page.
+// label is what the lists show for a mark: its line, or its section or page.
 func (a *App) label(b Bookmark) string {
 	switch {
-	case b.Name != "":
-		return b.Name
 	case b.Text != "":
 		return b.Text
 	case a.section(b.Page, b.Y) != "":
