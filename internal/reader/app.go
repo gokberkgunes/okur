@@ -96,7 +96,7 @@ type App struct {
 	mx, my, downX, downY        float64
 	lastClick                   time.Time
 	lastX, lastY                float64
-	area                        bool
+	area, right                 bool // a box selection; started by the right button
 	preview                     *pdf.Link
 	hover                       *pdf.Link // the link under the pointer
 	dark                        bool      // dark pages

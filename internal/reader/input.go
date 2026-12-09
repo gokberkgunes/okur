@@ -27,7 +27,11 @@ func (a *App) selectionTo(x, y float64) {
 		x0, x1 := min(a.start.X, p.X), max(a.start.X, p.X)
 		y0, y1 := min(a.start.Y, p.Y), max(a.start.Y, p.Y)
 		q := pdf.Quad{UL: pdf.Point{X: x0, Y: y0}, UR: pdf.Point{X: x1, Y: y0}, LL: pdf.Point{X: x0, Y: y1}, LR: pdf.Point{X: x1, Y: y1}}
-		a.selection = []Mark{{Page: a.startPage, Quads: []pdf.Quad{q}}}
+		m := Mark{Page: a.startPage, Quads: []pdf.Quad{q}}
+		if t, ok := a.text(a.startPage); ok {
+			m.Text = boxText(t.Glyphs, x0, y0, x1, y1)
+		}
+		a.selection = []Mark{m}
 		return
 	}
 	lo, hi := a.startPage, page
@@ -112,6 +116,14 @@ func (a *App) pointAt() {
 		a.win.Cursor(shape)
 	}
 }
+
+// unselect forgets the selection and the selected highlight.
+func (a *App) unselect() {
+	a.msg = ""
+	a.selectedID = ""
+	a.editingNote = false
+	a.selection = nil
+}
 func (a *App) handle(e display.Event) {
 	a.dirty = true
 	if !a.ready {
@@ -126,6 +138,9 @@ func (a *App) handle(e display.Event) {
 	case display.Motion:
 		a.mx, a.my = e.X, e.Y
 		if a.dragging && math.Hypot(e.X-a.downX, e.Y-a.downY) > 3 {
+			if a.right && !a.moved {
+				a.unselect()
+			}
 			a.moved = true
 			a.selectionTo(e.X, e.Y)
 		}
@@ -144,29 +159,22 @@ func (a *App) handle(e display.Event) {
 			a.saveMark()
 			return
 		}
-		if e.Key == display.RightButton {
-			switch l := a.linkAt(page, p); {
-			case l != nil && l.Page >= 0:
-				a.preview = l // where the link goes, in the lower half
-			case l != nil:
-				a.msg = l.URI // a web link's address, not opened
-			case len(a.selection) > 0:
-				a.saveMark()
-			}
+		if e.Key != display.LeftButton && e.Key != display.RightButton {
 			return
 		}
-		if e.Key != display.LeftButton {
-			return
-		}
-		a.msg = ""
-		a.selectedID = ""
-		a.editingNote = false
-		a.selection = nil
 		a.dragging = true
 		a.moved = false
 		a.downX, a.downY = e.X, e.Y
 		a.startPage, a.start = page, p
-		a.area = e.Mods&2 != 0
+		// A right drag selects a box, as old zathura did, and so does a drag
+		// with Ctrl or Shift. A right click without a drag keeps the
+		// selection: see the release.
+		a.right = e.Key == display.RightButton
+		a.area = a.right || e.Mods&3 != 0
+		if a.right {
+			return
+		}
+		a.unselect()
 		if time.Since(a.lastClick) < 400*time.Millisecond && math.Hypot(e.X-a.lastX, e.Y-a.lastY) < 5 {
 			t, _ := a.text(page)
 			i := nearest(t.Glyphs, p)
@@ -185,19 +193,32 @@ func (a *App) handle(e display.Event) {
 		a.lastClick = time.Now()
 		a.lastX, a.lastY = e.X, e.Y
 	case display.Release:
-		if e.Key == display.LeftButton && a.dragging {
-			a.dragging = false
-			if !a.moved {
-				if m := a.markAt(a.startPage, a.start); m != nil {
-					a.selectedID = m.ID
-					a.note = m.Note
-					a.msg = "e note  c color  dh delete"
-				} else if l := a.linkAt(a.startPage, a.start); l != nil && l.Page >= 0 {
-					a.jump(int(l.Page), l.X, l.Y)
-				} else if l != nil {
-					a.follow(l.URI)
-				}
+		if !a.dragging || e.Key != display.LeftButton && e.Key != display.RightButton || (e.Key == display.RightButton) != a.right {
+			return
+		}
+		a.dragging = false
+		switch l := a.linkAt(a.startPage, a.start); {
+		case a.moved:
+			// What is selected is offered for a middle click elsewhere.
+			if text := a.selectedText(); text != "" && a.win != nil {
+				a.win.Select(text)
 			}
+		case a.right && l != nil && l.Page >= 0:
+			a.preview = l // where the link goes, in the lower half
+		case a.right && l != nil:
+			a.msg = l.URI
+		case a.right && len(a.selection) > 0:
+			a.saveMark()
+		case a.right:
+		case a.markAt(a.startPage, a.start) != nil:
+			m := a.markAt(a.startPage, a.start)
+			a.selectedID = m.ID
+			a.note = m.Note
+			a.msg = "e note  c color  dh delete"
+		case l != nil && l.Page >= 0:
+			a.jump(int(l.Page), l.X, l.Y)
+		case l != nil:
+			a.follow(l.URI)
 		}
 	case display.Scroll:
 		if e.Mods&1 != 0 {

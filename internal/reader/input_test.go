@@ -48,3 +48,29 @@ func TestExternalLinks(t *testing.T) {
 		t.Fatalf("right click: opened %q, message %q", opened, a.msg)
 	}
 }
+
+func TestBoxSelection(t *testing.T) {
+	for _, start := range []struct {
+		button, mods int
+	}{{display.RightButton, 0}, {display.LeftButton, 1}, {display.LeftButton, 2}} {
+		a := searchApp("x")
+		a.ready = true
+		a.cache.add(result{task: textTask(0), text: pdf.Text{Glyphs: glyphs("left col  right col", "more left more right")}})
+		a.handle(display.Event{Kind: display.Press, Key: start.button, Mods: start.mods, X: 8, Y: 18})
+		a.handle(display.Event{Kind: display.Motion, Mods: start.mods, X: 57, Y: 45})
+		a.handle(display.Event{Kind: display.Release, Key: start.button, Mods: start.mods, X: 57, Y: 45})
+		if len(a.selection) != 1 || len(a.selection[0].Quads) != 1 || a.selectedText() != "left col\nmore left" {
+			t.Fatalf("button %d, mods %d: %q", start.button, start.mods, a.selectedText())
+		}
+	}
+}
+
+func TestRightClickKeepsSelection(t *testing.T) {
+	a := searchApp("x")
+	a.ready = true
+	a.selection = []Mark{{Page: 0, Text: "kept"}}
+	a.handle(display.Event{Kind: display.Press, Key: display.RightButton, X: 300, Y: 300})
+	if a.selectedText() != "kept" {
+		t.Fatal("a right press dropped the selection")
+	}
+}

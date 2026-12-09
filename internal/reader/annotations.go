@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math"
 	"slices"
+	"strings"
 
 	"okur/internal/pdf"
 )
@@ -87,6 +88,17 @@ func (a *App) changeMark(key int) {
 // shorter wraps around.
 func (a *App) highlightColor(m Mark) uint32 {
 	return a.cfg.Highlights[max(0, m.Color)%len(a.cfg.Highlights)]
+}
+
+// selectedText is the selection's text, its pieces on separate lines.
+func (a *App) selectedText() string {
+	var parts []string
+	for _, m := range a.selection {
+		if m.Text != "" {
+			parts = append(parts, m.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // screenBox is where quads of page lie in the view: x0, y0, x1, y1.

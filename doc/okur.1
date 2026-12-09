@@ -1,4 +1,4 @@
-.TH OKUR 1 2026-12-08 okur "User Commands"
+.TH OKUR 1 2026-12-09 okur "User Commands"
 .SH NAME
 okur \- read papers, a blend of zathura and sioyek
 .SH SYNOPSIS
@@ -112,9 +112,20 @@ quit.
 .B drag
 select text.
 .B double-click
-selects a word,
-.B shift-drag
-an area, for scanned pages.
+selects a word.
+.B right-drag
+selects a box and the text in it, as old zathura did; so does
+.B ctrl-drag
+or
+.BR shift-drag .
+On a scanned page the box is what
+.B H
+highlights.
+What you select is also the primary selection: a middle click pastes it
+in another program.
+.TP
+.B right-click
+highlights the selection.
 .TP
 .B click
 on a link follows it.

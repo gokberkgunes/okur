@@ -227,11 +227,7 @@ func (a *App) normalKey(e display.Event) {
 			a.editingNote = true
 		}
 	case "copy":
-		var parts []string
-		for _, m := range a.selection {
-			parts = append(parts, m.Text)
-		}
-		if len(parts) > 0 && a.win.Copy(strings.Join(parts, "\n")) {
+		if text := a.selectedText(); text != "" && a.win.Copy(text) {
 			a.msg = "Copied"
 		}
 	case "":
