@@ -179,7 +179,7 @@ func (a *App) refind() {
 		return
 	}
 	a.record = r
-	a.dirty = true
+	a.refresh = true // refind runs while drawing: draw again to show them
 	var lost, found []string
 	for _, c := range []struct {
 		placed, moved int

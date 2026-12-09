@@ -74,58 +74,59 @@ func (c *cache) add(r result) {
 type view struct{ pane, page int }
 
 type App struct {
-	win                         *display.Window
-	store                       Store
-	record                      Record
-	l                           layout
-	zoom                        float64
-	rotation                    int
-	ready, dirty, quit, refresh bool
-	cache                       cache
-	render                      *renderer
-	plan                        [6][]task    // visible tiles, their text, near pages, behind, near text, index
-	planned                     map[task]int // each planned task's priority
-	wholePage                   int          // pixels of a page prefetched whole
-	shown, wasShown             map[view]bool
-	shownScroll, shownScale     float64
-	shownRotation               int
-	shownTone                   pdf.Tile // the colors last shown: Dark, Ink, Paper
-	waiting, partial            int      // main-view pages not yet whole, last frame
-	workerErr                   error
-	selection                   []Mark
-	dragging, moved             bool
-	startPage                   int
-	start                       pdf.Point
-	mx, my, downX, downY        float64
-	lastClick                   time.Time
-	lastX, lastY                float64
-	area, right                 bool // a box selection; started by the right button
-	preview                     *pdf.Link
-	hover                       *pdf.Link // the link under the pointer
-	dark                        bool      // dark pages
-	refound                     bool      // highlights from an earlier version were sought
-	panel                       panel
-	outline                     []pdf.Entry
-	outlined                    bool // the outline has come
-	pointerIn                   bool // the pointer is in the window
-	lastMark                    lastMark
-	open                        func(uri string) error
-	history, future             []Place
-	prefix                      string
-	hideStatus, reverseQuery    bool
-	msg                         string
-	digits                      string
-	selectedID, note            string
-	editingNote                 bool
-	query                       string
-	editing                     bool
-	index                       index
-	found                       finder
-	cfg                         config.Config
-	keys                        keymap
-	cfgPath                     string
-	cfgSeen                     time.Time // the config file's time when last read
-	font                        *font.Font
+	win                      *display.Window
+	store                    Store
+	record                   Record
+	l                        layout
+	zoom                     float64
+	rotation                 int
+	ready, dirty, quit       bool
+	refresh                  bool // draw once more: the frame drawn changed what to show
+	cache                    cache
+	render                   *renderer
+	plan                     [6][]task    // visible tiles, their text, near pages, behind, near text, index
+	planned                  map[task]int // each planned task's priority
+	wholePage                int          // pixels of a page prefetched whole
+	shown, wasShown          map[view]bool
+	shownScroll, shownScale  float64
+	shownRotation            int
+	shownTone                pdf.Tile // the colors last shown: Dark, Ink, Paper
+	waiting, partial         int      // main-view pages not yet whole, last frame
+	workerErr                error
+	selection                []Mark
+	dragging, moved          bool
+	startPage                int
+	start                    pdf.Point
+	mx, my, downX, downY     float64
+	lastClick                time.Time
+	lastX, lastY             float64
+	area, right              bool // a box selection; started by the right button
+	preview                  *pdf.Link
+	hover                    *pdf.Link // the link under the pointer
+	dark                     bool      // dark pages
+	refound                  bool      // highlights from an earlier version were sought
+	panel                    panel
+	outline                  []pdf.Entry
+	outlined                 bool // the outline has come
+	pointerIn                bool // the pointer is in the window
+	lastMark                 lastMark
+	open                     func(uri string) error
+	history, future          []Place
+	prefix                   string
+	hideStatus, reverseQuery bool
+	msg                      string
+	digits                   string
+	selectedID, note         string
+	editingNote              bool
+	query                    string
+	editing                  bool
+	index                    index
+	found                    finder
+	cfg                      config.Config
+	keys                     keymap
+	cfgPath                  string
+	cfgSeen                  time.Time // the config file's time when last read
+	font                     *font.Font
 }
 
 func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {

@@ -151,3 +151,16 @@ func TestRefindPageInShorterVersion(t *testing.T) {
 		t.Errorf("absent text found on %d", got+1)
 	}
 }
+
+// The index completing in an idle window asks for a frame, which finds the
+// highlights again, and that frame asks for one more to show them.
+func TestRefindWhileIdle(t *testing.T) {
+	a := refindApp(t, []Mark{{ID: "a", Page: 0, Text: "bed", Moved: true}}, []string{"a bed"})
+	if !a.dirty {
+		t.Fatal("the whole index asked for no frame")
+	}
+	a.draw(canvas{make([]uint32, 600*400), 600, 400}, 1)
+	if a.record.Highlights[0].Moved || !a.refresh {
+		t.Fatalf("after the frame: %+v, refresh %v", a.record.Highlights[0], a.refresh)
+	}
+}

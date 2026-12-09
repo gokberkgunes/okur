@@ -122,6 +122,11 @@ func (a *App) indexPage(page int, gs []pdf.Glyph) {
 	a.index.text[page], a.index.lower[page], _ = pageText(gs)
 	a.index.ready[page] = true
 	a.index.left--
+	// The whole index lets highlights from an earlier version be found
+	// again, which happens while drawing: draw, even with nothing else to.
+	if a.index.left == 0 && !a.refound {
+		a.dirty = true
+	}
 	if a.found.query != "" {
 		a.searchPage(page)
 		a.settle()
