@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -117,14 +118,47 @@ func TestHighlightList(t *testing.T) {
 	if a.panel.kind != noPanel || a.l.place(a.zoom) != from || a.selectedID != "" {
 		t.Fatal("Escape did not go back")
 	}
-	// Ctrl+Shift+z brings both parts back, saved and selected; then nothing.
-	a.handle(typed('Z', 3))
+	// u brings both parts back, saved and selected; then nothing.
+	a.press("u")
 	saved, _ := a.store.load()
 	if a.selectedID != "two" || len(saved.Highlights) != 5 || a.msg != "Highlight restored" {
 		t.Fatalf("undo: selected %q, %d saved, %q", a.selectedID, len(saved.Highlights), a.msg)
 	}
-	a.handle(typed('Z', 3))
+	a.handle(typed('z', 1))
 	if a.msg != "Nothing to undo" || len(a.record.Highlights) != 5 {
 		t.Fatalf("second undo: %q", a.msg)
+	}
+}
+
+func TestUndo(t *testing.T) {
+	a := markApp(t)
+	q := []pdf.Quad{{UL: pdf.Point{X: 10, Y: 20}, UR: pdf.Point{X: 50, Y: 20}, LL: pdf.Point{X: 10, Y: 30}, LR: pdf.Point{X: 50, Y: 30}}}
+	a.selection = []Mark{{Page: 0, Text: "a", Quads: q}}
+	a.press("H")
+	id := a.record.Highlights[0].ID
+	a.selectedID = id
+	a.press("c")
+	a.note = "why"
+	a.changeMark('e')
+	if m := a.record.Highlights[0]; m.Color != 1 || m.Note != "why" {
+		t.Fatalf("changed %+v", m)
+	}
+	a.press("u") // the note
+	if m := a.record.Highlights[0]; m.Color != 1 || m.Note != "" {
+		t.Fatalf("after one undo %+v", m)
+	}
+	a.press("u") // the color
+	if m := a.record.Highlights[0]; m.Color != 0 || a.selectedID != id {
+		t.Fatalf("after two undos %+v", m)
+	}
+	a.press("u") // the highlight itself
+	if saved, _ := a.store.load(); len(saved.Highlights) != 0 || a.selectedID != "" || a.msg != "Highlight removed" {
+		t.Fatalf("after three undos %d saved, %q", len(saved.Highlights), a.msg)
+	}
+	// 150, then Ctrl+z, still zooms.
+	a.press("150")
+	a.handle(typed('z', 1))
+	if math.Abs(a.l.scale/a.l.dpi-1.5) > 1e-9 || a.msg != "Highlight removed" {
+		t.Fatalf("150 ctrl+z: scale %v, %q", a.l.scale/a.l.dpi, a.msg)
 	}
 }

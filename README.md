@@ -20,7 +20,7 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 
 | Action | Default bindings |
 | --- | --- |
-| Scroll | `h/j/k/l` pan left/down/up/right. Left/Right also pan. `u/d` move a screen with 10% overlap. Shift+Space/Space move half a screen. Page Up/Down and Ctrl+u/d move a screen. |
+| Scroll | `h/j/k/l` pan left/down/up/right. Left/Right also pan. `d` moves a screen down with 10% overlap. Shift+Space/Space move half a screen. Page Up/Down and Ctrl+u/d move a screen. |
 | Turn pages | `J`, `D`, or Down for next page. `K`, `U`, or Up for previous page. |
 | Jump | `gg` or Home for the start, `G` or End for the last page. A number followed by `gg`, `G`, or Enter jumps to that page. |
 | Jump history | Backspace, Ctrl+o, or Ctrl+Left goes back. Shift+Backspace, Ctrl+i, or Ctrl+Right goes forward. |
@@ -31,7 +31,7 @@ sudo make install          # okur to /usr/local/bin, its man page, the config to
 | Mark list | `'`, `` ` `` or `b` lists every mark in a box in the middle of the window, as Neovim's quickfix list; the page follows the cursor. `j`/`k` or the arrows move, Enter jumps, `d` or Delete removes, Escape or `q` goes back, `b` keeps the place. |
 | Find text | `/` searches forward and `?` searches backward. The query, a note or a password is edited as in a shell: Ctrl+w, Ctrl+u, Ctrl+k, Ctrl+a/e, the arrows. Enter submits. `n/N` move forward/backward through matches. A query with a capital letter matches case. All matches are highlighted and counted. Escape clears them. |
 | Select and copy | Drag across text or double-click a word. Right-drag, or drag with Ctrl or Shift, selects a box and the text in it, as old Zathura did. What you select is also the primary selection, for a middle click elsewhere. Ctrl+c copies. |
-| Highlight | `H`, middle-click, or right-click saves the selection. A highlight with a note has a small square at its start; point at it to read the note. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it; Ctrl+Shift+z brings it back. Enter saves a note. |
+| Highlight | `H`, middle-click, or right-click saves the selection. A highlight with a note has a small square at its start; point at it to read the note. Click a saved highlight, then `e` edits its note, `c` cycles its color, and `dh` or Delete removes it. `u` or Ctrl+z undoes the last highlight change: a new, deleted, recolored or noted highlight. Enter saves a note. |
 | Follow a link | Click an internal link to jump. Right-click it to preview the destination; Escape dismisses the preview. Point at a web link to see its address on the status line; click to open it in your browser. Only `http` and `https` links open. |
 | Window | F11 toggles fullscreen. Ctrl+r turns pages dark or light. `B`, Ctrl+b, or Ctrl+n toggles the status bar. `q` or `Q` closes the reader. |
 

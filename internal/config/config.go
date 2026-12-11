@@ -40,7 +40,7 @@ var Actions = []string{
 	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
 	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
-	"delete_highlight", "undo_delete", "edit_note", "cycle_color",
+	"delete_highlight", "undo", "edit_note", "cycle_color",
 }
 
 // Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
@@ -51,19 +51,19 @@ func Default() Config {
 		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80, MarkColor: 0xe8664f,
 		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
-			"screen_up": {"u", "Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
+			"screen_up": {"Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
 			"half_up": {"Shift+Space"}, "half_down": {"Space"},
 			"previous_page": {"K", "U", "Up"}, "next_page": {"J", "D", "Down"},
 			"first_page": {"g,g", "Home"}, "last_page": {"G", "End"}, "numbered_page": {"Return"},
 			"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
-			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {"Ctrl+z"},
+			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {},
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
 			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"Tab", "t"},
 			"mark_save": {"m"}, "mark_load": {"`", "'"},
 			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "toggle_highlights": {"g,h"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
-			"delete_highlight": {"d,h", "Delete"}, "undo_delete": {"Ctrl+Z"}, "edit_note": {"e"}, "cycle_color": {"c"},
+			"delete_highlight": {"d,h", "Delete"}, "undo": {"u", "Ctrl+z"}, "edit_note": {"e"}, "cycle_color": {"c"},
 		}}
 }
 

@@ -123,7 +123,7 @@ type App struct {
 	digits                   string
 	selectedID, note         string
 	at                       int      // the cursor in the query or note being typed
-	deleted                  [][]Mark // highlights deleted, the last last, for undo_delete
+	undo                     []change // highlight changes, the last last
 	editingNote              bool
 	query                    string
 	editing                  bool

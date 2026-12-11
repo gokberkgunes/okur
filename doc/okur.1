@@ -37,7 +37,7 @@ The defaults; the config changes them (see
 scroll down, up, left, right by
 .BR scroll_step .
 .TP
-.B d u ctrl-d ctrl-u
+.B d ctrl-d ctrl-u
 a screen down, up, with 10% overlap.
 .TP
 .B space shift-space
@@ -253,8 +253,12 @@ changes its color,
 or
 .B delete
 removes it.
-.B ctrl-shift-z
-brings back the last highlight removed, selected; again, the one before.
+.B u
+or
+.B ctrl-z
+takes back the last change to a highlight: a new one goes, a removed one
+comes back, selected, a note or a color is as it was.
+Again, the change before.
 A highlight with a note has a small square at its start; pointing at it
 shows the note.
 .SH SEARCH

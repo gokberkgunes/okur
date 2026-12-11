@@ -153,7 +153,9 @@ func (a *App) normalKey(e display.Event) {
 	numbered := a.digits != ""
 	a.digits = ""
 	action := a.keys.actions[key]
-	if key == "BackSpace" && numbered {
+	// A number, then BackSpace or Ctrl+z, zooms to that percent, as in
+	// zathura.
+	if (key == "BackSpace" || key == "Ctrl+z") && numbered {
 		action = "zoom_percent"
 	}
 	if a.panel.kind != noPanel {
@@ -253,8 +255,8 @@ func (a *App) normalKey(e display.Event) {
 		if a.selectedID != "" {
 			a.changeMark('d')
 		}
-	case "undo_delete":
-		a.undoDelete()
+	case "undo":
+		a.undoChange()
 	case "cycle_color":
 		if a.selectedID != "" {
 			a.changeMark('c')

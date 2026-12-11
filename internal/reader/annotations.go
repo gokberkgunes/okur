@@ -29,6 +29,7 @@ func (a *App) saveMark() {
 		return
 	}
 	a.record = r
+	a.undo = append(a.undo, change{a.selection[0].ID, nil})
 	a.selection = nil
 	a.selectedID = ""
 	a.msg = "Highlight saved"
@@ -56,17 +57,16 @@ func (a *App) markAt(page int, p pdf.Point) *Mark {
 	return nil
 }
 func (a *App) changeMark(key int) {
-	var deleted []Mark
+	var before []Mark
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
+		before = nil
+		for _, m := range r.Highlights {
+			if m.ID == a.selectedID {
+				before = append(before, m)
+			}
+		}
 		if key == 'd' {
-			var gone []Mark
-			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool {
-				if m.ID == a.selectedID {
-					gone = append(gone, m)
-				}
-				return m.ID == a.selectedID
-			})
-			deleted = gone
+			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == a.selectedID })
 			return
 		}
 		for i := range r.Highlights {
@@ -85,10 +85,10 @@ func (a *App) changeMark(key int) {
 		return
 	}
 	a.record = r
+	if len(before) > 0 {
+		a.undo = append(a.undo, change{a.selectedID, before})
+	}
 	if key == 'd' {
-		if len(deleted) > 0 {
-			a.deleted = append(a.deleted, deleted)
-		}
 		a.selectedID = ""
 		a.msg = "Highlight deleted"
 	} else {
@@ -96,29 +96,38 @@ func (a *App) changeMark(key int) {
 	}
 }
 
-// undoDelete brings back the last highlight deleted, all its parts, as it
-// was, and selects it. Each undo goes one deletion further back.
-func (a *App) undoDelete() {
-	if len(a.deleted) == 0 {
+// change is a highlight as it was before a change: all its parts, or none
+// if the change made it.
+type change struct {
+	id     string
+	before []Mark
+}
+
+// undoChange takes back the last change to a highlight: a new one goes, a
+// deleted one comes back, a note or a color is as it was. Each undo goes
+// one change further back.
+func (a *App) undoChange() {
+	if len(a.undo) == 0 {
 		a.msg = "Nothing to undo"
 		return
 	}
-	back := a.deleted[len(a.deleted)-1]
+	c := a.undo[len(a.undo)-1]
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
-		for _, m := range back {
-			if !slices.ContainsFunc(r.Highlights, func(h Mark) bool { return h.ID == m.ID && h.Page == m.Page }) {
-				r.Highlights = append(r.Highlights, m)
-			}
-		}
+		r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == c.id })
+		r.Highlights = append(r.Highlights, c.before...)
 	})
 	if err != nil {
 		a.msg = err.Error()
 		return
 	}
-	a.deleted = a.deleted[:len(a.deleted)-1]
+	a.undo = a.undo[:len(a.undo)-1]
 	a.record = r
-	a.selectedID = back[0].ID
-	a.msg = "Highlight restored"
+	a.selectedID = ""
+	a.msg = "Highlight removed"
+	if len(c.before) > 0 {
+		a.selectedID, a.note = c.id, c.before[0].Note
+		a.msg = "Highlight restored"
+	}
 }
 
 // highlightColor is a highlight's color from the config's list. A list made
