@@ -164,8 +164,10 @@ func (r *renderer) takeLocked(page int32) (task, bool) {
 			break
 		}
 	}
+	// Close the gap from the front: only the few tasks before i move.
 	t := r.queue[i]
-	r.queue = slices.Delete(r.queue, i, i+1)
+	copy(r.queue[1:i+1], r.queue[:i])
+	r.queue = r.queue[1:]
 	r.running[t] = true
 	return t, true
 }
