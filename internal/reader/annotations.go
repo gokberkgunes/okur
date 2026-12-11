@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"math"
@@ -185,4 +186,82 @@ func (a *App) paintNote(c canvas, u ui) {
 	for i, line := range lines {
 		c.text(u, line, x+pad, y+pad+i*u.step, 0xff000000|a.cfg.Text)
 	}
+}
+
+// highlight is a highlight as the highlights list shows it: one per ID, its
+// pages' parts joined, at its first part.
+type highlight struct {
+	Mark // the first part
+	text string
+}
+
+// highlights is every highlight in the order they come in the paper; those
+// not found in this version, kept but not drawn, come last.
+func (a *App) highlights() []highlight {
+	var hs []highlight
+	at := map[string]int{}
+	for _, m := range a.record.Highlights {
+		i, ok := at[m.ID]
+		if !ok {
+			at[m.ID] = len(hs)
+			hs = append(hs, highlight{Mark: m})
+			i = len(hs) - 1
+		} else if m.Page < hs[i].Page || m.Page == hs[i].Page && top(m) < top(hs[i].Mark) {
+			hs[i].Mark = m
+		}
+		if t := indexForm(m.Text); t != "" {
+			hs[i].text = strings.TrimSpace(hs[i].text + " " + t)
+		}
+	}
+	slices.SortStableFunc(hs, func(x, y highlight) int {
+		return cmp.Or(cmp.Compare(btoi(x.Moved), btoi(y.Moved)), cmp.Compare(x.Page, y.Page), cmp.Compare(top(x.Mark), top(y.Mark)))
+	})
+	return hs
+}
+
+// top is how far down its page a mark starts.
+func top(m Mark) float32 {
+	if len(m.Quads) == 0 {
+		return 0
+	}
+	return min(m.Quads[0].UL.Y, m.Quads[0].UR.Y)
+}
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// goHighlight shows h's first line a quarter down the view, as a mark's,
+// and selects it, so e, c and dh work on it.
+func (a *App) goHighlight(h highlight) bool {
+	if h.Moved || h.Page < 0 || h.Page >= len(a.l.sizes) || len(h.Quads) == 0 {
+		a.msg = "This highlight is not in this version"
+		a.selectedID = ""
+		return false
+	}
+	a.preview = nil
+	q := h.Quads[0]
+	pan := a.l.pan
+	a.l.anchor(h.Page, pdf.Point{X: q.UL.X, Y: top(h.Mark)}, float64(a.l.width)/2, float64(a.l.height)/4)
+	a.l.pan = pan
+	a.l.clamp()
+	a.selectedID, a.note = h.ID, h.Note
+	return true
+}
+
+// highlightAt is the listed highlight nearest before the line a quarter
+// down the view, or -1.
+func (a *App) highlightAt() int {
+	y := float64(a.l.height) / 4
+	page := a.l.pageAt(y)
+	here := a.l.point(page, float64(a.l.width)/2, y)
+	at := -1
+	for i, h := range a.highlights() {
+		if !h.Moved && (h.Page < page || h.Page == page && top(h.Mark) <= here.Y+1) {
+			at = i
+		}
+	}
+	return at
 }

@@ -139,8 +139,8 @@ func (a *App) normalKey(e display.Event) {
 		}
 		return
 	}
-	// In the marks list d alone removes a mark.
-	if key == "d" && a.panel.kind == bookmarkPanel {
+	// In the marks and highlights lists d alone removes one.
+	if key == "d" && a.follows() {
 		a.digits = ""
 		a.panelAction("delete_highlight", 0, false)
 		return
@@ -231,6 +231,8 @@ func (a *App) normalKey(e display.Event) {
 		a.quickMark()
 	case "mark_load":
 		a.openPanel(bookmarkPanel)
+	case "toggle_highlights":
+		a.openPanel(highlightPanel)
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
 	case "next_mark":

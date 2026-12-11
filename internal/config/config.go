@@ -38,7 +38,7 @@ var Actions = []string{
 	"pan_left", "pan_right", "scroll_up", "scroll_down", "screen_up", "screen_down", "half_up", "half_down",
 	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
 	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
-	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks",
+	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "edit_note", "cycle_color",
 }
@@ -60,7 +60,7 @@ func Default() Config {
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
 			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"Tab", "t"},
 			"mark_save": {"m"}, "mark_load": {"`", "'"},
-			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"},
+			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "toggle_highlights": {"g,h"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},

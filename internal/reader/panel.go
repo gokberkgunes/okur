@@ -8,21 +8,24 @@ import (
 	"okur/internal/font"
 )
 
-// Two lists, each in a box in the middle of the window: the outline, as
-// zathura's index, and the marks, as neovim's quickfix list, which ' and b
-// both open. In the marks list the page shows the mark under the cursor as
-// the cursor moves; the box takes at most half the window, so the mark's
-// line, a quarter down, shows above it. Keys move through either list as
-// they move through pages: j and k an entry, d and u a screen, gg and G to
-// the ends. Return or l opens the outline's entry, or jumps to the mark; d
-// or Delete removes a mark. Escape or q closes the outline, and takes the
-// marks list back to where it was opened; '' there goes back, as in lf. A
-// click opens an entry, a click outside the box closes it, the wheel moves.
+// Three lists, each in a box in the middle of the window: the outline, as
+// zathura's index; the marks, as neovim's quickfix list, which ' and b both
+// open; and the highlights, gh as in sioyek. In the marks and highlights
+// lists the page shows the entry under the cursor as the cursor moves; the
+// box takes at most half the window, so the entry's line, a quarter down,
+// shows above it. Keys move through any list as they move through pages: j
+// and k an entry, d and u a screen, gg and G to the ends. Return or l opens
+// the outline's entry, or jumps to the mark or highlight; d or Delete
+// removes one. Escape or q closes the outline, and takes the other lists
+// back to where they were opened; '' in the marks list goes back, as in lf.
+// A click opens an entry, a click outside the box closes it, the wheel
+// moves.
 
 const (
 	noPanel = iota
 	outlinePanel
 	bookmarkPanel
+	highlightPanel
 )
 
 type panel struct {
@@ -42,12 +45,19 @@ type widths struct {
 	content, sign, page int
 }
 
-// row is a panel entry as shown: a sign column, the text indented by level,
-// and the page.
+// row is a panel entry as shown: a sign column, in color if set, the text
+// indented by level, and the page.
 type row struct {
 	sign, text string
+	color      uint32
 	level      int
 	page       string
+}
+
+// follows reports whether the open panel is a list whose page follows its
+// cursor: the marks or the highlights.
+func (a *App) follows() bool {
+	return a.panel.kind == bookmarkPanel || a.panel.kind == highlightPanel
 }
 
 var outlineTask = task{outline: true}
@@ -59,6 +69,8 @@ func (a *App) entries() int {
 		return len(a.outline)
 	case bookmarkPanel:
 		return len(a.record.Bookmarks)
+	case highlightPanel:
+		return len(a.highlights())
 	}
 	return 0
 }
@@ -86,6 +98,18 @@ func (a *App) rows(from, to int) []row {
 			}
 			rows = append(rows, row{sign: b.Key, text: a.label(b), page: page})
 		}
+	case highlightPanel:
+		for _, h := range a.highlights()[from:to] {
+			page := fmt.Sprint("p.", h.Page+1)
+			if h.Moved {
+				page = "p.?"
+			}
+			text := h.text
+			if h.Note != "" {
+				text += "  — " + h.Note
+			}
+			rows = append(rows, row{sign: "■", color: 0xff000000 | a.highlightColor(h.Mark), text: text, page: page})
+		}
 	}
 	return rows
 }
@@ -104,13 +128,15 @@ func (a *App) openPanel(kind int) {
 		a.panel.at = max(0, a.sectionAt(a.l.place(a.zoom)))
 	case bookmarkPanel:
 		a.panel.at = max(0, a.bookmarkAt())
+	case highlightPanel:
+		a.panel.at = max(0, a.highlightAt())
 	}
 }
 
 // closePanel closes the panel where it is. Leaving the marks list elsewhere
 // than it was opened keeps the way back there.
 func (a *App) closePanel() {
-	if a.panel.kind == bookmarkPanel && a.l.place(a.zoom) != a.panel.from {
+	if a.follows() && a.l.place(a.zoom) != a.panel.from {
 		a.history = append(a.history, a.panel.from)
 		a.future = nil
 	}
@@ -148,7 +174,7 @@ func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 			m.sign, m.page = max(m.sign, u.f.Width(r.sign)), max(m.page, u.f.Width(r.page))
 		}
 		for _, r := range rows {
-			if a.panel.kind == bookmarkPanel {
+			if a.follows() {
 				m.content = max(m.content, u.f.Width(r.text))
 			} else {
 				m.content = max(m.content, min(r.level, 8)*gap+u.f.Width(r.text)+2*gap+u.f.Width(r.page))
@@ -160,13 +186,13 @@ func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 	b.pageX = m.sign + gap
 	b.lineX = b.pageX + m.page + gap
 	content := m.content
-	if a.panel.kind == bookmarkPanel {
+	if a.follows() {
 		content += b.lineX
 	}
 	most := max(1, min(cw-4*u.pad, 100*zero))
 	b.w = min(most, max(content, u.f.Width(title), 40*zero)+2*pad)
 	room := ch - 4*u.pad // the box leaves a margin
-	if a.panel.kind == bookmarkPanel {
+	if a.follows() {
 		room = ch / 2
 	}
 	b.fit = max(1, (room-2*pad+u.step-u.line)/u.step-1)
@@ -190,6 +216,17 @@ func (a *App) panelTitle() string {
 		return "MARKS    none yet: m marks the line under the pointer"
 	case a.panel.kind == bookmarkPanel:
 		return fmt.Sprint("MARKS ", n)
+	case a.panel.kind == highlightPanel && n == 0:
+		return "HIGHLIGHTS    none yet: select text and press H"
+	case a.panel.kind == highlightPanel:
+		gone := 0
+		for _, h := range a.highlights() {
+			gone += btoi(h.Moved)
+		}
+		if gone > 0 {
+			return fmt.Sprintf("HIGHLIGHTS %d    %d not found in this version", n, gone)
+		}
+		return fmt.Sprint("HIGHLIGHTS ", n)
 	case !a.outlined:
 		return "OUTLINE    reading..."
 	case n == 0:
@@ -231,6 +268,9 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
 		return
+	case "toggle_highlights":
+		a.openPanel(highlightPanel)
+		return
 	case "mark_load":
 		if p.kind == bookmarkPanel { // '' goes back, as in lf
 			a.backOut()
@@ -240,17 +280,38 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 		}
 		return
 	case "delete_highlight":
-		if p.kind == bookmarkPanel {
+		switch p.kind {
+		case bookmarkPanel:
 			a.removeBookmark()
+		case highlightPanel:
+			if hs := a.highlights(); p.at < len(hs) {
+				a.selectedID = hs[p.at].ID
+				a.changeMark('d')
+			}
 		}
 	case "quit":
 		a.backOut()
 		return
 	}
 	p.at = max(0, min(p.at, a.entries()-1)) // the list may have changed
-	if bs := a.listed(); p.kind == bookmarkPanel && p.at != was && p.at < len(bs) {
-		a.goMark(bs[p.at], false)
+	if p.at != was {
+		a.show(p.at)
 	}
+}
+
+// show shows entry i of the marks or highlights list, the cursor's.
+func (a *App) show(i int) bool {
+	switch a.panel.kind {
+	case bookmarkPanel:
+		if bs := a.listed(); i < len(bs) {
+			return a.goMark(bs[i], false)
+		}
+	case highlightPanel:
+		if hs := a.highlights(); i < len(hs) {
+			return a.goHighlight(hs[i])
+		}
+	}
+	return false
 }
 
 // openEntry jumps to the outline entry under the cursor, keeping the view's
@@ -270,19 +331,25 @@ func (a *App) openEntry() {
 		a.jump(e.Page, e.X, e.Y)
 		a.l.pan = pan
 		a.l.clamp()
-	case bookmarkPanel:
-		if bs := a.listed(); a.panel.at < len(bs) && !a.goMark(bs[a.panel.at], false) {
-			return // the list stays, to remove the mark
+	case bookmarkPanel, highlightPanel:
+		if a.panel.at < a.entries() && !a.show(a.panel.at) {
+			return // the list stays, to remove it
+		}
+		if a.panel.kind == highlightPanel {
+			a.msg = "e note  c color  dh delete"
 		}
 	}
 	a.closePanel()
 }
 
-// backOut closes the panel with Escape: the marks list goes back to where
-// it was opened.
+// backOut closes the panel with Escape: the marks and highlights lists go
+// back to where they were opened, and select nothing.
 func (a *App) backOut() {
-	if a.panel.kind == bookmarkPanel {
+	if a.follows() {
 		a.restore(a.panel.from)
+	}
+	if a.panel.kind == highlightPanel {
+		a.selectedID = ""
 	}
 	a.panel = panel{}
 }
@@ -312,7 +379,7 @@ func (a *App) panelPointer(e display.Event) {
 			a.openEntry()
 		} else if i != a.panel.at {
 			a.panel.at = i
-			a.goMark(a.listed()[i], false)
+			a.show(i)
 		}
 	case display.Scroll:
 		steps := int(math.Round(e.X / float64(u.step)))
@@ -347,7 +414,10 @@ func (a *App) paintPanel(c canvas, u ui) {
 			c.rect(b.x, y-lead, b.w, u.step, 0xff000000|a.cfg.Selection)
 			color, sign = bar, bar
 		}
-		if p.kind == bookmarkPanel {
+		if r.color != 0 {
+			sign = r.color // a highlight's own color, even under the cursor
+		}
+		if a.follows() {
 			c.text(u, r.sign, x, y, sign)
 			c.text(u, r.page, x+b.pageX, y, color)
 			c.text(u, clip(u, r.text, right-x-b.lineX), x+b.lineX, y, color)

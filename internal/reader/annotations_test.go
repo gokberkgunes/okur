@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"slices"
 	"testing"
 
 	"okur/internal/config"
@@ -55,5 +56,65 @@ func TestHighlightColors(t *testing.T) {
 	a.cfg.Highlights = []uint32{1, 2, 3}
 	if a.highlightColor(Mark{Color: 4}) != 2 {
 		t.Fatal("a color past the list should wrap")
+	}
+}
+
+// gh lists the highlights in paper order, one per highlight even across
+// pages; the page follows the cursor and selects it; d deletes it; those
+// not in this version come last.
+func TestHighlightList(t *testing.T) {
+	a := markApp(t)
+	q := func(y float32) []pdf.Quad {
+		return []pdf.Quad{{UL: pdf.Point{X: 10, Y: y}, UR: pdf.Point{X: 50, Y: y}, LL: pdf.Point{X: 10, Y: y + 10}, LR: pdf.Point{X: 50, Y: y + 10}}}
+	}
+	if _, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
+		r.Highlights = []Mark{
+			{ID: "late", Page: 2, Text: "p3 first", Quads: q(20)},
+			{ID: "gone", Page: 0, Text: "old text", Quads: q(20), Moved: true},
+			{ID: "two", Page: 1, Text: "p2 third", Quads: q(44), Note: "why"},
+			{ID: "two", Page: 2, Text: "p3 second", Quads: q(32)},
+			{ID: "early", Page: 0, Text: "p1 sec-\nond", Quads: q(32), Color: 1},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.record, _ = a.store.load()
+	a.press("gh")
+	if a.panel.kind != highlightPanel {
+		t.Fatal("gh did not open the highlights")
+	}
+	rows := a.rows(0, a.entries())
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.page+" "+r.text)
+	}
+	want := []string{"p.1 p1 second", "p.2 p2 third p3 second  — why", "p.3 p3 first", "p.? old text"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows %q", got)
+	}
+	c := canvas{make([]uint32, 600*400), 600, 400}
+	a.draw(c, 1)
+	if !slices.Contains(c.pix, 0xff000000|a.highlightColor(Mark{Color: 1})) {
+		t.Fatal("no highlight color in the list")
+	}
+	a.press("gg")
+	a.press("j")
+	if a.selectedID != "two" || a.l.pageAt(float64(a.l.height)/4) != 1 {
+		t.Fatalf("cursor on %q, page %d", a.selectedID, a.l.pageAt(float64(a.l.height)/4))
+	}
+	a.press("d")
+	if a.entries() != 3 || slices.ContainsFunc(a.record.Highlights, func(m Mark) bool { return m.ID == "two" }) {
+		t.Fatal("d did not delete both parts")
+	}
+	a.press("G")
+	a.handle(typed(0xff0d, 0)) // Return on one not in this version: the list stays
+	if a.panel.kind != highlightPanel {
+		t.Fatal("jumped to a highlight not in this version")
+	}
+	a.press("gg")
+	from := a.panel.from
+	a.handle(typed(0xff1b, 0))
+	if a.panel.kind != noPanel || a.l.place(a.zoom) != from || a.selectedID != "" {
+		t.Fatal("Escape did not go back")
 	}
 }

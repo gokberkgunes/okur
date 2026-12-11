@@ -403,7 +403,7 @@ func (a *App) draw(c canvas, dpi float64) {
 		status += "    " + a.hover.URI
 	case a.msg != "":
 		status += "    " + a.msg
-	case a.panel.kind == bookmarkPanel:
+	case a.follows():
 		status += "    j k move, Return jumps, d removes, Esc goes back"
 	case a.panel.kind == outlinePanel:
 		status += "    j k move, Return jumps, Esc closes"
