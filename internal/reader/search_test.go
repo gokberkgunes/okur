@@ -66,25 +66,25 @@ func (a *App) current() (int, int) { return a.found.page, a.found.at }
 func TestSearchWaitsForEarlierPages(t *testing.T) {
 	pages := []string{"nothing here", "a Flow", "flow and flow", "FLOW"}
 	a := searchApp(pages...)
-	a.indexPage(2, pdf.SearchText(glyphs(pages[2])))
+	a.indexGlyphs(2, glyphs(pages[2]))
 	a.query = "flow"
 	a.find(1)
 	// Page 1 is not indexed: a hit on page 2 cannot be the next one yet.
 	if !a.found.waiting || a.found.status(true) != "SEARCHING" {
 		t.Fatal("did not wait for pages 1 and 2")
 	}
-	a.indexPage(1, pdf.SearchText(glyphs(pages[1])))
+	a.indexGlyphs(1, glyphs(pages[1]))
 	if !a.found.waiting {
 		t.Fatal("did not wait for page 1")
 	}
-	a.indexPage(0, pdf.SearchText(glyphs(pages[0])))
+	a.indexGlyphs(0, glyphs(pages[0]))
 	if p, i := a.current(); p != 1 || i != 0 || a.found.waiting || !a.found.show {
 		t.Fatal("first hit", p, i)
 	}
 	if s := a.found.status(true); s != "MATCH 1 OF 3+" {
 		t.Fatal(s)
 	}
-	a.indexPage(3, pdf.SearchText(glyphs(pages[3])))
+	a.indexGlyphs(3, glyphs(pages[3]))
 	if s := a.found.status(false); s != "MATCH 1 OF 4" {
 		t.Fatal(s)
 	}
@@ -106,7 +106,7 @@ func TestSmartCase(t *testing.T) {
 	pages := []string{"nothing here", "a Flow", "flow and flow", "FLOW"}
 	a := searchApp(pages...)
 	for i, p := range pages {
-		a.indexPage(i, pdf.SearchText(glyphs(p)))
+		a.indexGlyphs(i, glyphs(p))
 	}
 	for _, c := range []struct {
 		query     string
@@ -129,9 +129,9 @@ func TestSmartCase(t *testing.T) {
 func TestShowHit(t *testing.T) {
 	a := searchApp("", "", "")
 	page := glyphs("over a vege-", "tated bed")
-	a.indexPage(0, "")
-	a.indexPage(1, pdf.SearchText(page))
-	a.indexPage(2, "")
+	a.indexPage(0, "", nil)
+	a.indexGlyphs(1, page)
+	a.indexPage(2, "", nil)
 	a.cache.add(result{task: textTask(1), text: pdf.Text{Glyphs: page}})
 	a.query = "vegetated"
 	a.find(1)
@@ -161,9 +161,9 @@ func (s textSource) Text(p int) (pdf.Text, error) {
 	gs := glyphs(fmt.Sprint("page ", p+1))
 	return pdf.Text{Glyphs: gs, Search: pdf.SearchText(gs)}, nil
 }
-func (s textSource) Search(p int) (string, error) {
+func (s textSource) Search(p int) (pdf.Text, error) {
 	*s.order = append(*s.order, indexTask(p))
-	return fmt.Sprint("page ", p+1), nil
+	return pdf.Text{Search: fmt.Sprint("page ", p+1), Lines: []int32{0}}, nil
 }
 
 // The index is built after the pages in view are whole, from each page's
@@ -274,4 +274,10 @@ func TestIndexAt(t *testing.T) {
 	if k := rarest("the"); k != 1 {
 		t.Fatalf("rarest of the is %d", k)
 	}
+}
+
+// indexGlyphs indexes a page made of gs, as the worker would.
+func (a *App) indexGlyphs(page int, gs []pdf.Glyph) {
+	text, lines := pdf.SearchLines(gs)
+	a.indexPage(page, text, lines)
 }

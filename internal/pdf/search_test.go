@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,21 @@ func TestSearchText(t *testing.T) {
 	} {
 		if got := SearchText(lines(strings.Split(in, "\n")...)); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSearchLines(t *testing.T) {
+	gs := lines("Flow over a vege-", "tated  bed", " Drag here")
+	text, starts := SearchLines(gs)
+	if text != SearchText(gs) || !slices.Equal(starts, []int32{0, 16, 26}) {
+		t.Fatalf("%q lines %v", text, starts)
+	}
+	// The hyphen left out is where the word goes on; a glyph past the end
+	// is at the end.
+	for g, want := range map[int]int{0: 0, 12: 12, 16: 16, 17: 16, 27: 26, 99: len(text)} {
+		if got := Offset(gs, g); got != want {
+			t.Errorf("glyph %d at %d, want %d", g, got, want)
 		}
 	}
 }

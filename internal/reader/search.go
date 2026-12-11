@@ -19,6 +19,7 @@ import (
 // index holds each page's text as search sees it, and in lower case.
 type index struct {
 	text, lower []string
+	lines       [][]int32 // where each page's lines start in text
 	ready       []bool
 	left        int // pages not yet indexed
 	batch       int // pages the plan still asks for
@@ -30,7 +31,7 @@ const indexBatch = 256
 
 func (x *index) size(n int) {
 	if len(x.ready) != n {
-		*x = index{text: make([]string, n), lower: make([]string, n), ready: make([]bool, n), left: n}
+		*x = index{text: make([]string, n), lower: make([]string, n), lines: make([][]int32, n), ready: make([]bool, n), left: n}
 	}
 }
 
@@ -113,12 +114,12 @@ func normalize(q string) string {
 // indexPage adds a page's search text to the index, and the page's hits to
 // the search. Lower case keeps every letter's length, so a hit's offsets fit
 // both; a page with no capitals shares its text.
-func (a *App) indexPage(page int, text string) {
+func (a *App) indexPage(page int, text string, lines []int32) {
 	a.index.size(len(a.l.sizes))
 	if a.index.ready[page] {
 		return
 	}
-	a.index.text[page], a.index.lower[page] = text, lower(text)
+	a.index.text[page], a.index.lower[page], a.index.lines[page] = text, lower(text), lines
 	a.index.ready[page] = true
 	a.index.left--
 	// The plan's pages are done, and no frame asked for more: draw to.

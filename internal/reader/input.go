@@ -216,12 +216,13 @@ func (a *App) handle(e display.Event) {
 				a.win.Select(text)
 			}
 		case a.right && l != nil && l.Page >= 0:
-			a.preview = l // where the link goes, in the lower half
+			a.preview, a.previewAbove = l, false // where the link goes, in the lower half
 		case a.right && l != nil:
 			a.msg = l.URI
 		case a.right && len(a.selection) > 0:
 			a.saveMark()
 		case a.right:
+			a.smartFollow(a.startPage, a.start, true)
 		case a.markAt(a.startPage, a.start) != nil:
 			m := a.markAt(a.startPage, a.start)
 			a.selectedID = m.ID
@@ -231,6 +232,8 @@ func (a *App) handle(e display.Event) {
 			a.jump(int(l.Page), l.X, l.Y)
 		case l != nil:
 			a.follow(l.URI)
+		default:
+			a.smartFollow(a.startPage, a.start, false)
 		}
 	case display.Scroll:
 		if e.Mods&1 != 0 {

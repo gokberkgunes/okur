@@ -122,8 +122,10 @@ type App struct {
 	msg                      string
 	digits                   string
 	selectedID, note         string
-	at                       int      // the cursor in the query or note being typed
-	undo                     []change // highlight changes, the last last
+	at                       int        // the cursor in the query or note being typed
+	undo                     []change   // highlight changes, the last last
+	smart                    *smartJump // a reference followed, until its page's glyphs are in
+	previewAbove             bool       // the preview's target is a caption: show what is above it
 	editingNote              bool
 	query                    string
 	editing                  bool
@@ -242,7 +244,7 @@ func (a *App) collect() {
 		var pageErr pdf.PageError
 		switch {
 		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
-			a.indexPage(page, r.text.Search) // redraws only for a search
+			a.indexPage(page, r.text.Search, r.text.Lines) // redraws only for a search
 			continue
 		case r.task.outline && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.outline, a.outlined = r.outline, true
@@ -253,7 +255,7 @@ func (a *App) collect() {
 			a.cache.add(r)
 			a.msg = fmt.Sprintf("Page %d: %v", page+1, r.err)
 			if r.task.text {
-				a.indexPage(page, "")
+				a.indexPage(page, "", nil)
 			}
 		case r.err != nil:
 			if a.workerErr == nil {
@@ -263,7 +265,7 @@ func (a *App) collect() {
 		default:
 			a.cache.add(r)
 			if r.task.text {
-				a.indexPage(page, r.text.Search)
+				a.indexPage(page, r.text.Search, r.text.Lines)
 			}
 		}
 		a.dirty = true
@@ -361,10 +363,14 @@ func (a *App) draw(c canvas, dpi float64) {
 	a.ahead = max(0.2, min(1, ((maxCache-32<<20)/screen-1.5)/11.5))
 	a.wholePage = int(5 * a.ahead * float64(c.w*h) / 2)
 	a.cache.limit = int(screen*(1.5+11.5*a.ahead)) + 32<<20
-	a.showHit() // it may scroll, which beginPlan must see
+	a.landSmart() // it may scroll too
+	a.showHit()   // it may scroll, which beginPlan must see
 	a.beginPlan()
 	if a.found.show {
 		a.request(textTask(a.found.page), 0)
+	}
+	if a.smart != nil {
+		a.request(textTask(a.smart.page), 0)
 	}
 	if !a.outlined && a.panel.kind == outlinePanel {
 		a.request(outlineTask, 0)
@@ -382,7 +388,11 @@ func (a *App) draw(c canvas, dpi float64) {
 			l := layout{sizes: a.l.sizes}
 			l.rebuild(c.w, ph, dpi, a.zoom, a.rotation)
 			dest := int(a.preview.Page)
-			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, 12)
+			y := 12.0
+			if a.previewAbove {
+				y = math.Round(0.8 * float64(ph))
+			}
+			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, y)
 			a.paintPages(pane, &l, 1)
 			c.rect(0, start, c.w, head, 0xff000000|a.cfg.Bar)
 			c.text(u, fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 2*u.pad, start+u.pad/2, 0xff000000|a.cfg.Text)

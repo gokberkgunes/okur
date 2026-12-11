@@ -178,7 +178,11 @@ func TestWorkerRendersAndExtractsText(t *testing.T) {
 	}
 	defer fresh.Close()
 	for _, w := range []*Client{fresh, c} {
-		s, err := w.Search(0)
+		st, err := w.Search(0)
+		s := st.Search
+		if _, lines := SearchLines(text.Glyphs); len(lines) == 0 || !slices.Equal(st.Lines, lines) || !slices.Equal(text.Lines, lines) {
+			t.Fatalf("lines %v, want %v", st.Lines, lines)
+		}
 		if err != nil || s == "" || s != text.Search || s != SearchText(text.Glyphs) {
 			t.Fatalf("index text %q %v", s, err)
 		}

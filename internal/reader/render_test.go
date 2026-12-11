@@ -25,8 +25,8 @@ func (s flatSource) Render(t pdf.Tile) ([]uint32, error) {
 	}
 	return px, nil
 }
-func (flatSource) Text(int) (pdf.Text, error) { return pdf.Text{}, nil }
-func (flatSource) Search(int) (string, error) { return "", nil }
+func (flatSource) Text(int) (pdf.Text, error)   { return pdf.Text{}, nil }
+func (flatSource) Search(int) (pdf.Text, error) { return pdf.Text{}, nil }
 
 // visiblePixels counts, on each visible page, pixels in the gray of a zoom.
 func visiblePixels(a *App, c canvas, scale float32) (match, total []int) {
@@ -183,9 +183,9 @@ func (s *lockedSource) Render(t pdf.Tile) ([]uint32, error) {
 	defer s.mu.Unlock()
 	return s.flat.Render(t)
 }
-func (s *lockedSource) Text(int) (pdf.Text, error) { return pdf.Text{}, nil }
-func (s *lockedSource) Search(int) (string, error) { return "", nil }
-func (s *lockedSource) Close()                     {}
+func (s *lockedSource) Text(int) (pdf.Text, error)   { return pdf.Text{}, nil }
+func (s *lockedSource) Search(int) (pdf.Text, error) { return pdf.Text{}, nil }
+func (s *lockedSource) Close()                       {}
 
 // Three workers share the plan: everything gets rendered, nothing twice, and
 // stop returns. Run with -race.

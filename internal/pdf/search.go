@@ -60,6 +60,38 @@ func SearchText(gs []Glyph) string {
 	return string(b)
 }
 
+// SearchLines is SearchText(gs) and where each of its lines starts, in
+// bytes: a caption, a heading, a bibliography entry starts a line.
+func SearchLines(gs []Glyph) (string, []int32) {
+	b := make([]byte, 0, len(gs)+len(gs)/16)
+	var lines []int32
+	line := int32(-1)
+	walk(gs, func(r rune, g int) {
+		if g >= 0 && (len(lines) == 0 || gs[g].Line != line) {
+			lines = append(lines, int32(len(b)))
+			line = gs[g].Line
+		}
+		b = utf8.AppendRune(b, r)
+	})
+	return string(b), lines
+}
+
+// Offset is where glyph g is in SearchText(gs), in bytes: for a glyph left
+// out, a space or a hyphen at a line's end, where the text goes on.
+func Offset(gs []Glyph, g int) int {
+	at, found := 0, -1
+	walk(gs, func(r rune, i int) {
+		if found < 0 && i >= g {
+			found = at
+		}
+		at += utf8.RuneLen(r)
+	})
+	if found < 0 {
+		return at
+	}
+	return found
+}
+
 // Locate finds the glyphs of spans of SearchText(gs), given as byte offsets
 // [start, end) in order and apart: each span's first and last glyph, or -1
 // and -1 for a span with none. One walk serves them all.

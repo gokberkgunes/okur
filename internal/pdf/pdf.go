@@ -51,11 +51,13 @@ type wireLink struct {
 	URI            int32
 }
 
-// Text is a page's glyphs and links, and its text as search sees it.
+// Text is a page's glyphs and links, its text as search sees it, and
+// where each line of that starts, in bytes.
 type Text struct {
 	Glyphs []Glyph
 	Links  []Link
 	Search string
+	Lines  []int32
 }
 
 // Entry is an outline entry: a section at Level (0 for the top) that starts
@@ -287,8 +289,9 @@ func writeText(out io.Writer, page int, search bool) error {
 	// The search text is built here, in the worker. The search index takes
 	// only it, not the glyphs, 40 bytes each.
 	var searched string
+	var lines []int32
 	if t.n > 0 {
-		searched = SearchText(unsafe.Slice((*Glyph)(unsafe.Pointer(t.chars)), int(t.n)))
+		searched, lines = SearchLines(unsafe.Slice((*Glyph)(unsafe.Pointer(t.chars)), int(t.n)))
 	}
 	if search {
 		t.n = 0
@@ -297,7 +300,7 @@ func writeText(out io.Writer, page int, search bool) error {
 		n    int
 		ptr  unsafe.Pointer
 		size int
-	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}, {len(searched), unsafe.Pointer(unsafe.StringData(searched)), 1}} {
+	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}, {len(searched), unsafe.Pointer(unsafe.StringData(searched)), 1}, {len(lines), unsafe.Pointer(unsafe.SliceData(lines)), 4}} {
 		if err := binary.Write(out, le, int32(section.n)); err != nil {
 			return err
 		}
@@ -514,12 +517,9 @@ func plain(s string) string {
 // Text returns a page's glyphs and links.
 func (c *Client) Text(page int) (Text, error) { return c.text(2, page) }
 
-// Search returns a page's search text for the index. The worker does not
-// keep the page loaded for it.
-func (c *Client) Search(page int) (string, error) {
-	t, e := c.text(3, page)
-	return t.Search, e
-}
+// Search returns a page's search text and its lines for the index, without
+// glyphs. The worker does not keep the page loaded for it.
+func (c *Client) Search(page int) (Text, error) { return c.text(3, page) }
 func (c *Client) text(op int32, page int) (Text, error) {
 	var t Text
 	if e := c.send(request{op, Tile{Page: int32(page)}}); e != nil {
@@ -595,6 +595,20 @@ func (c *Client) text(op int32, page int) (Text, error) {
 		return Text{}, errors.New("invalid search text")
 	}
 	t.Search = string(search)
+	// A line a glyph at most, each after the last, in the text.
+	n, e = readCount(c.out, 131072)
+	if e != nil {
+		return t, e
+	}
+	t.Lines = make([]int32, n)
+	if e = binary.Read(c.out, le, t.Lines); e != nil {
+		return t, e
+	}
+	for i, l := range t.Lines {
+		if l < 0 || int(l) >= len(search) || i > 0 && l <= t.Lines[i-1] {
+			return Text{}, errors.New("invalid search lines")
+		}
+	}
 	return t, nil
 }
 
