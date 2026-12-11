@@ -187,11 +187,16 @@ func clip(u ui, s string, w int) string {
 	if u.f.Width(s) <= w {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && u.f.Width(string(r)+"…") > w {
-		r = r[:len(r)-1]
+	// Advances are in 64ths of a pixel, rounded as Width rounds them.
+	ell, pen, cut := u.f.Glyph('…').Advance, 0, 0
+	for i, r := range s {
+		if (pen+ell+32)>>6 > w {
+			break
+		}
+		cut = i
+		pen += u.f.Glyph(r).Advance
 	}
-	return string(r) + "…"
+	return s[:cut] + "…"
 }
 
 // wrap breaks s into lines at most w wide, at spaces where it can.
