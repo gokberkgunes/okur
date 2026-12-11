@@ -218,8 +218,9 @@ func (a *App) searchPage(page int) {
 		s = a.index.text[page]
 	}
 	h := []span{}
+	k := rarest(f.needle)
 	for i := 0; ; {
-		j := strings.Index(s[i:], f.needle)
+		j := indexAt(s[i:], f.needle, k)
 		if j < 0 {
 			break
 		}
@@ -320,4 +321,53 @@ func (f *finder) status(indexing bool) string {
 		s += "+"
 	}
 	return s
+}
+
+// common ranks bytes by how often they come in English text: a space most,
+// then e, t, a and on; bytes left out are rare.
+var common = func() (r [256]uint8) {
+	for i, c := range " etaoinsrhldcumfpgwybvkxjqz" {
+		r[c] = uint8(64 - i)
+	}
+	return r
+}()
+
+// rarest is the offset of the needle's rarest byte, which a search looks
+// for first, as ripgrep does: "the" stops at each h, not at each t.
+func rarest(needle string) int {
+	k := 0
+	for i := 1; i < len(needle); i++ {
+		if common[needle[i]] < common[needle[k]] {
+			k = i
+		}
+	}
+	return k
+}
+
+// indexAt is strings.Index(s, needle), stepping between the bytes at the
+// needle's offset k. After many false stops it leaves the rest to
+// strings.Index.
+func indexAt(s, needle string, k int) int {
+	if k == 0 {
+		return strings.Index(s, needle) // which steps between first bytes
+	}
+	c, fails := needle[k], 0
+	for i := 0; i+len(needle) <= len(s); {
+		j := strings.IndexByte(s[i+k:len(s)-len(needle)+k+1], c)
+		if j < 0 {
+			return -1
+		}
+		i += j
+		if s[i:i+len(needle)] == needle {
+			return i
+		}
+		i++
+		if fails++; fails > 4+i>>4 {
+			if j := strings.Index(s[i:], needle); j >= 0 {
+				return i + j
+			}
+			return -1
+		}
+	}
+	return -1
 }

@@ -2,6 +2,7 @@ package reader
 
 import (
 	"fmt"
+	"math/rand"
 	"okur/internal/config"
 	"okur/internal/pdf"
 	"strings"
@@ -225,5 +226,31 @@ func TestIndexBatches(t *testing.T) {
 	}
 	if a.index.left != 0 || draws > 20 {
 		t.Fatalf("%d pages left after %d draws", a.index.left, draws)
+	}
+}
+
+// indexAt finds what strings.Index finds, whichever byte it steps between,
+// also where false stops send it on to strings.Index.
+func TestIndexAt(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for range 200000 {
+		alpha := "ehz "[:1+r.Intn(4)]
+		b := make([]byte, r.Intn(300))
+		for i := range b {
+			b[i] = alpha[r.Intn(len(alpha))]
+		}
+		n := make([]byte, 1+r.Intn(5))
+		for i := range n {
+			n[i] = alpha[r.Intn(len(alpha))]
+		}
+		s, needle := string(b), string(n)
+		for k := range needle {
+			if got, want := indexAt(s, needle, k), strings.Index(s, needle); got != want {
+				t.Fatalf("indexAt(%q, %q, %d) = %d, want %d", s, needle, k, got, want)
+			}
+		}
+	}
+	if k := rarest("the"); k != 1 {
+		t.Fatalf("rarest of the is %d", k)
 	}
 }
