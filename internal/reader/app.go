@@ -38,6 +38,10 @@ type cache struct {
 	limit int
 }
 
+// maxCache is the most the cache may hold, in bytes, unless a window is
+// so big that a fifth of the prefetch needs more.
+const maxCache = 256 << 20
+
 func (c *cache) get(k task) (result, bool) {
 	e := c.items[k]
 	if e == nil {
@@ -87,6 +91,7 @@ type App struct {
 	plan                     [6][]task    // visible tiles, their text, near pages, behind, near text, index
 	planned                  map[task]int // each planned task's priority
 	wholePage                int          // pixels of a page prefetched whole
+	ahead                    float64      // how much of the prefetch margins a big window keeps
 	shown, wasShown          map[view]bool
 	shownScroll, shownScale  float64
 	shownRotation            int
@@ -302,9 +307,15 @@ func (a *App) draw(c canvas, dpi float64) {
 			a.restore(p)
 		}
 	}
-	// Keep up to four pages whole, two and a half screens each, as prefetched.
-	a.wholePage = 5 * c.w * h / 2
-	a.cache.limit = 12*len(c.pix)*4 + 32<<20
+	// The plan asks for the screen and half a screen above it, a screen
+	// below, and the pages either side, a page of up to two and a half
+	// screens whole: at most some 13 screens, which the cache holds, so
+	// prefetched tiles never push out the ones in view. A window too big
+	// for 13 screens in maxCache prefetches less: a 4K window about half.
+	screen := 4 * float64(len(c.pix))
+	a.ahead = max(0.2, min(1, ((maxCache-32<<20)/screen-1.5)/11.5))
+	a.wholePage = int(5 * a.ahead * float64(c.w*h) / 2)
+	a.cache.limit = int(screen*(1.5+11.5*a.ahead)) + 32<<20
 	a.showHit() // it may scroll, which beginPlan must see
 	a.beginPlan()
 	if a.found.show {
@@ -366,10 +377,10 @@ func (a *App) draw(c canvas, dpi float64) {
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
 		_, oy, _, _ := a.l.frame(i)
-		a.prefetchPage(i, -h/2-oy, 2*h-oy, 2)
+		a.prefetchPage(i, -int(float64(h)*a.ahead/2)-oy, h+int(float64(h)*a.ahead)-oy, 2)
 	}
-	a.prefetchPage(last+1, 0, h, 2)
-	a.prefetchPage(first-1, 0, h, 3)
+	a.prefetchPage(last+1, 0, max(1, int(float64(h)*a.ahead)), 2)
+	a.prefetchPage(first-1, 0, max(1, int(float64(h)*a.ahead)), 3)
 	for _, i := range []int{last + 1, first - 1} {
 		if i >= 0 && i < len(a.l.sizes) {
 			a.request(textTask(i), 4)
