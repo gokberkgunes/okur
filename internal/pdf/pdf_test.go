@@ -170,16 +170,17 @@ func TestWorkerRendersAndExtractsText(t *testing.T) {
 		t.Fatalf("text %q", line.String())
 	}
 	// The search index reads a page in one pass when it is not loaded, and
-	// from its drawing when it is. Both must see the same glyphs.
+	// from its drawing when it is. Both must see the same text, the one
+	// the page's glyphs give.
 	fresh, err := Open(testPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fresh.Close()
 	for _, w := range []*Client{fresh, c} {
-		gs, err := w.Glyphs(0)
-		if err != nil || !slices.Equal(gs, text.Glyphs) {
-			t.Fatalf("index glyphs %v %v", gs, err)
+		s, err := w.Search(0)
+		if err != nil || s == "" || s != text.Search || s != SearchText(text.Glyphs) {
+			t.Fatalf("index text %q %v", s, err)
 		}
 	}
 	tile := Tile{Scale: 1, W: 160, H: 120}

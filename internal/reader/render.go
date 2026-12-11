@@ -11,7 +11,7 @@ import (
 type source interface {
 	Render(pdf.Tile) ([]uint32, error)
 	Text(page int) (pdf.Text, error)
-	Glyphs(page int) ([]pdf.Glyph, error)
+	Search(page int) (string, error)
 	Outline() ([]pdf.Entry, error)
 }
 type worker interface {
@@ -217,7 +217,7 @@ func perform(src source, t task) result {
 	case t.outline:
 		res.outline, res.err = src.Outline()
 	case t.index:
-		res.text.Glyphs, res.err = src.Glyphs(int(t.tile.Page))
+		res.text.Search, res.err = src.Search(int(t.tile.Page))
 	case t.text:
 		res.text, res.err = src.Text(int(t.tile.Page))
 	default:

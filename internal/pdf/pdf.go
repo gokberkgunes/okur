@@ -50,9 +50,12 @@ type wireLink struct {
 	X, Y           float32
 	URI            int32
 }
+
+// Text is a page's glyphs and links, and its text as search sees it.
 type Text struct {
 	Glyphs []Glyph
 	Links  []Link
+	Search string
 }
 
 // Entry is an outline entry: a section at Level (0 for the top) that starts
@@ -281,11 +284,20 @@ func writeText(out io.Writer, page int, search bool) error {
 	if err := status(out, nil); err != nil {
 		return err
 	}
+	// The search text is built here, in the worker. The search index takes
+	// only it, not the glyphs, 40 bytes each.
+	var searched string
+	if t.n > 0 {
+		searched = SearchText(unsafe.Slice((*Glyph)(unsafe.Pointer(t.chars)), int(t.n)))
+	}
+	if search {
+		t.n = 0
+	}
 	for _, section := range []struct {
 		n    int
 		ptr  unsafe.Pointer
 		size int
-	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}} {
+	}{{int(t.n), unsafe.Pointer(t.chars), int(C.sizeof_glyph)}, {int(t.links_n), unsafe.Pointer(t.links), int(C.sizeof_link_info)}, {int(t.uris_n), unsafe.Pointer(t.uris), 1}, {len(searched), unsafe.Pointer(unsafe.StringData(searched)), 1}} {
 		if err := binary.Write(out, le, int32(section.n)); err != nil {
 			return err
 		}
@@ -502,11 +514,11 @@ func plain(s string) string {
 // Text returns a page's glyphs and links.
 func (c *Client) Text(page int) (Text, error) { return c.text(2, page) }
 
-// Glyphs returns a page's glyphs for the search index. The worker does not
+// Search returns a page's search text for the index. The worker does not
 // keep the page loaded for it.
-func (c *Client) Glyphs(page int) ([]Glyph, error) {
+func (c *Client) Search(page int) (string, error) {
 	t, e := c.text(3, page)
-	return t.Glyphs, e
+	return t.Search, e
 }
 func (c *Client) text(op int32, page int) (Text, error) {
 	var t Text
@@ -570,6 +582,19 @@ func (c *Client) text(op int32, page int) (Text, error) {
 	if len(uris) != 0 {
 		return Text{}, errors.New("invalid link")
 	}
+	// Each glyph gives at most 4 bytes, and a line a space more.
+	n, e = readCount(c.out, 5*131072)
+	if e != nil {
+		return t, e
+	}
+	search := make([]byte, n)
+	if _, e = io.ReadFull(c.out, search); e != nil {
+		return t, e
+	}
+	if !utf8.Valid(search) {
+		return Text{}, errors.New("invalid search text")
+	}
+	t.Search = string(search)
 	return t, nil
 }
 

@@ -17,7 +17,7 @@ import (
 type task struct {
 	tile    pdf.Tile
 	text    bool
-	index   bool // glyphs for the search index, not kept in the cache
+	index   bool // search text for the index, not kept in the cache
 	outline bool // the document's outline, asked for once
 }
 type result struct {
@@ -52,7 +52,7 @@ func (c *cache) get(k task) (result, bool) {
 }
 func (c *cache) has(k task) bool { return c.items[k] != nil }
 func (c *cache) add(r result) {
-	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + 128
+	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + len(r.text.Search) + 128
 	for _, l := range r.text.Links {
 		b += len(l.URI)
 	}
@@ -197,7 +197,7 @@ func (a *App) collect() {
 		var pageErr pdf.PageError
 		switch {
 		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
-			a.indexPage(page, pdf.SearchText(r.text.Glyphs)) // redraws only for a search
+			a.indexPage(page, r.text.Search) // redraws only for a search
 			continue
 		case r.task.outline && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.outline, a.outlined = r.outline, true
@@ -218,7 +218,7 @@ func (a *App) collect() {
 		default:
 			a.cache.add(r)
 			if r.task.text {
-				a.indexPage(page, pdf.SearchText(r.text.Glyphs))
+				a.indexPage(page, r.text.Search)
 			}
 		}
 		a.dirty = true

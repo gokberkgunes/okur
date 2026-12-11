@@ -136,11 +136,12 @@ type textSource struct {
 
 func (s textSource) Text(p int) (pdf.Text, error) {
 	*s.order = append(*s.order, textTask(p))
-	return pdf.Text{Glyphs: glyphs(fmt.Sprint("page ", p+1))}, nil
+	gs := glyphs(fmt.Sprint("page ", p+1))
+	return pdf.Text{Glyphs: gs, Search: pdf.SearchText(gs)}, nil
 }
-func (s textSource) Glyphs(p int) ([]pdf.Glyph, error) {
+func (s textSource) Search(p int) (string, error) {
 	*s.order = append(*s.order, indexTask(p))
-	return glyphs(fmt.Sprint("page ", p+1)), nil
+	return fmt.Sprint("page ", p+1), nil
 }
 
 // The index is built after the pages in view are whole, from each page's

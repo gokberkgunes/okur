@@ -77,9 +77,9 @@ func (w timedWorker) Text(page int) (pdf.Text, error) {
 	return t, err
 }
 
-func (w timedWorker) Glyphs(page int) ([]pdf.Glyph, error) {
+func (w timedWorker) Search(page int) (string, error) {
 	start := time.Now()
-	g, err := w.Client.Glyphs(page)
+	g, err := w.Client.Search(page)
 	w.t.mu.Lock()
 	w.t.indexed++
 	w.t.indexTime += time.Since(start)
