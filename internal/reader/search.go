@@ -250,6 +250,9 @@ func (a *App) searchPage(page int) {
 		s = a.index.text[page]
 	}
 	h := []span{}
+	if len(f.needle) == 1 { // counted at memory speed: the hits fit at once
+		h = make([]span, 0, strings.Count(s, f.needle))
+	}
 	k := rarest(f.needle)
 	for i := 0; ; {
 		j := indexAt(s[i:], f.needle, k)
