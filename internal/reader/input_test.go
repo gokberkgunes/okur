@@ -59,7 +59,7 @@ func TestBoxSelection(t *testing.T) {
 		a.handle(display.Event{Kind: display.Press, Key: start.button, Mods: start.mods, X: 8, Y: 18})
 		a.handle(display.Event{Kind: display.Motion, Mods: start.mods, X: 57, Y: 45})
 		a.handle(display.Event{Kind: display.Release, Key: start.button, Mods: start.mods, X: 57, Y: 45})
-		if len(a.selection) != 1 || len(a.selection[0].Quads) != 1 || a.selectedText() != "left col\nmore left" {
+		if len(a.selection) != 1 || len(a.selection[0].Quads) != 1 || a.selectedText() != "left col more left" {
 			t.Fatalf("button %d, mods %d: %q", start.button, start.mods, a.selectedText())
 		}
 	}
@@ -72,5 +72,17 @@ func TestRightClickKeepsSelection(t *testing.T) {
 	a.handle(display.Event{Kind: display.Press, Key: display.RightButton, X: 300, Y: 300})
 	if a.selectedText() != "kept" {
 		t.Fatal("a right press dropped the selection")
+	}
+}
+
+// A copy joins lines as search does: a word broken by a hyphen comes whole,
+// other lines and pages join with a space.
+func TestCopyJoinsLines(t *testing.T) {
+	a := searchApp("", "")
+	one := glyphs("Flow over a vege-", "tated bed and")
+	two := glyphs("  a drag  ")
+	a.selection = []Mark{selectText(one, 5, len(one)-1, 0), selectText(two, 0, len(two)-1, 1)}
+	if got := a.selectedText(); got != "over a vegetated bed and a drag" {
+		t.Fatalf("copied %q", got)
 	}
 }

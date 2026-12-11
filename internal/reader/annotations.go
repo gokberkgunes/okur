@@ -90,15 +90,17 @@ func (a *App) highlightColor(m Mark) uint32 {
 	return a.cfg.Highlights[max(0, m.Color)%len(a.cfg.Highlights)]
 }
 
-// selectedText is the selection's text, its pieces on separate lines.
+// selectedText is the selection's text to copy, its lines joined as search
+// joins them: with a space, or with nothing after a hyphen, so a quote
+// pastes as one sentence, "vegetated" whole. Pages join with a space.
 func (a *App) selectedText() string {
 	var parts []string
 	for _, m := range a.selection {
-		if m.Text != "" {
-			parts = append(parts, m.Text)
+		if t := indexForm(m.Text); t != "" {
+			parts = append(parts, t)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, " ")
 }
 
 // screenBox is where quads of page lie in the view: x0, y0, x1, y1.
