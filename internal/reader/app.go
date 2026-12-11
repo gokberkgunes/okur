@@ -197,7 +197,7 @@ func (a *App) collect() {
 		var pageErr pdf.PageError
 		switch {
 		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
-			a.indexPage(page, r.text.Glyphs) // redraws only for a search
+			a.indexPage(page, pdf.SearchText(r.text.Glyphs)) // redraws only for a search
 			continue
 		case r.task.outline && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.outline, a.outlined = r.outline, true
@@ -208,7 +208,7 @@ func (a *App) collect() {
 			a.cache.add(r)
 			a.msg = fmt.Sprintf("Page %d: %v", page+1, r.err)
 			if r.task.text {
-				a.indexPage(page, nil)
+				a.indexPage(page, "")
 			}
 		case r.err != nil:
 			if a.workerErr == nil {
@@ -218,7 +218,7 @@ func (a *App) collect() {
 		default:
 			a.cache.add(r)
 			if r.task.text {
-				a.indexPage(page, r.text.Glyphs)
+				a.indexPage(page, pdf.SearchText(r.text.Glyphs))
 			}
 		}
 		a.dirty = true

@@ -22,24 +22,9 @@ func glyphs(lines ...string) []pdf.Glyph {
 	return gs
 }
 
-func TestPageText(t *testing.T) {
-	text, lower, glyph := pageText(glyphs("Flow over a vege-", "tated  bed", " Drag here"))
-	if want := "Flow over a vegetated bed Drag here"; text != want || lower != strings.ToLower(want) {
-		t.Fatalf("text %q, lower %q", text, lower)
-	}
-	if len(glyph) != len(text) {
-		t.Fatal("glyph per byte")
-	}
-	// The hyphen is gone, and the word goes on with the next line's glyphs.
-	if i := strings.Index(text, "tated"); glyph[i] != 17 || glyph[i-1] != 15 {
-		t.Fatal("hyphen join", glyph[i-1], glyph[i])
-	}
-	if i := strings.Index(text, " Drag"); glyph[i] != -1 {
-		t.Fatal("space between lines", glyph[i])
-	}
-	// Lower case keeps every letter's length, so one offset fits both.
-	text, lower, _ = pageText(glyphs("KELVIN K"))
-	if len(lower) != len(text) || lower != "kelvin K" {
+// Lower case keeps every letter's length, so one offset fits both.
+func TestFold(t *testing.T) {
+	if lower := strings.Map(fold, "KELVIN \u212a"); lower != "kelvin \u212a" {
 		t.Fatalf("fold %q", lower)
 	}
 }
@@ -59,25 +44,25 @@ func (a *App) current() (int, int) { return a.found.page, a.found.at }
 func TestSearchWaitsForEarlierPages(t *testing.T) {
 	pages := []string{"nothing here", "a Flow", "flow and flow", "FLOW"}
 	a := searchApp(pages...)
-	a.indexPage(2, glyphs(pages[2]))
+	a.indexPage(2, pdf.SearchText(glyphs(pages[2])))
 	a.query = "flow"
 	a.find(1)
 	// Page 1 is not indexed: a hit on page 2 cannot be the next one yet.
 	if !a.found.waiting || a.found.status(true) != "SEARCHING" {
 		t.Fatal("did not wait for pages 1 and 2")
 	}
-	a.indexPage(1, glyphs(pages[1]))
+	a.indexPage(1, pdf.SearchText(glyphs(pages[1])))
 	if !a.found.waiting {
 		t.Fatal("did not wait for page 1")
 	}
-	a.indexPage(0, glyphs(pages[0]))
+	a.indexPage(0, pdf.SearchText(glyphs(pages[0])))
 	if p, i := a.current(); p != 1 || i != 0 || a.found.waiting || !a.found.show {
 		t.Fatal("first hit", p, i)
 	}
 	if s := a.found.status(true); s != "MATCH 1 OF 3+" {
 		t.Fatal(s)
 	}
-	a.indexPage(3, glyphs(pages[3]))
+	a.indexPage(3, pdf.SearchText(glyphs(pages[3])))
 	if s := a.found.status(false); s != "MATCH 1 OF 4" {
 		t.Fatal(s)
 	}
@@ -99,7 +84,7 @@ func TestSmartCase(t *testing.T) {
 	pages := []string{"nothing here", "a Flow", "flow and flow", "FLOW"}
 	a := searchApp(pages...)
 	for i, p := range pages {
-		a.indexPage(i, glyphs(p))
+		a.indexPage(i, pdf.SearchText(glyphs(p)))
 	}
 	for _, c := range []struct {
 		query     string
@@ -122,9 +107,9 @@ func TestSmartCase(t *testing.T) {
 func TestShowHit(t *testing.T) {
 	a := searchApp("", "", "")
 	page := glyphs("over a vege-", "tated bed")
-	a.indexPage(0, nil)
-	a.indexPage(1, page)
-	a.indexPage(2, nil)
+	a.indexPage(0, "")
+	a.indexPage(1, pdf.SearchText(page))
+	a.indexPage(2, "")
 	a.cache.add(result{task: textTask(1), text: pdf.Text{Glyphs: page}})
 	a.query = "vegetated"
 	a.find(1)

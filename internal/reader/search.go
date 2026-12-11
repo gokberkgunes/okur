@@ -48,45 +48,6 @@ type finder struct {
 
 func indexTask(page int) task { return task{index: true, tile: pdf.Tile{Page: int32(page)}} }
 
-// pageText is a page's text as search sees it. Lines join with a space, or
-// with nothing after a hyphen, as in Sioyek, so phrases and words broken
-// across lines match. White space becomes one space. lower is the text in
-// lower case, byte for byte. glyph is each byte's glyph, or -1 for a space
-// between lines.
-func pageText(gs []pdf.Glyph) (text, lower string, glyph []int32) {
-	t := make([]byte, 0, len(gs)+len(gs)/16)
-	l := make([]byte, 0, cap(t))
-	glyph = make([]int32, 0, cap(t))
-	add := func(r rune, g int) {
-		t = utf8.AppendRune(t, r)
-		l = utf8.AppendRune(l, fold(r))
-		for len(glyph) < len(t) {
-			glyph = append(glyph, int32(g))
-		}
-	}
-	for i, g := range gs {
-		if i > 0 && g.Line != gs[i-1].Line {
-			if last, n := utf8.DecodeLastRune(t); hyphen(last) {
-				t, l, glyph = t[:len(t)-n], l[:len(l)-n], glyph[:len(glyph)-n]
-			} else if n > 0 && last != ' ' {
-				add(' ', -1)
-			}
-		}
-		r := rune(g.Code)
-		if !utf8.ValidRune(r) {
-			r = utf8.RuneError
-		}
-		if unicode.IsSpace(r) {
-			if len(t) == 0 || t[len(t)-1] == ' ' {
-				continue
-			}
-			r = ' '
-		}
-		add(r, i)
-	}
-	return string(t), string(l), glyph
-}
-
 // fold lowers a letter's case, unless that would change its length in bytes.
 func fold(r rune) rune {
 	if l := unicode.ToLower(r); utf8.RuneLen(l) == utf8.RuneLen(r) {
@@ -94,7 +55,6 @@ func fold(r rune) rune {
 	}
 	return r
 }
-func hyphen(r rune) bool { return r == '-' || r == '­' || r == '‐' }
 
 // normalize turns each run of white space in a query into one space, as in the index.
 func normalize(q string) string {
@@ -113,13 +73,15 @@ func normalize(q string) string {
 	return b.String()
 }
 
-// indexPage adds a page's text to the index, and the page's hits to the search.
-func (a *App) indexPage(page int, gs []pdf.Glyph) {
+// indexPage adds a page's search text to the index, and the page's hits to
+// the search. Lower case keeps every letter's length, so a hit's offsets fit
+// both; a page with no capitals shares its text.
+func (a *App) indexPage(page int, text string) {
 	a.index.size(len(a.l.sizes))
 	if a.index.ready[page] {
 		return
 	}
-	a.index.text[page], a.index.lower[page], _ = pageText(gs)
+	a.index.text[page], a.index.lower[page] = text, strings.Map(fold, text)
 	a.index.ready[page] = true
 	a.index.left--
 	// The whole index lets highlights from an earlier version be found
@@ -298,19 +260,13 @@ func (a *App) hitMarks(page int, t pdf.Text) []Mark {
 	if m, ok := f.marks[page]; ok {
 		return m
 	}
-	_, _, glyph := pageText(t.Glyphs)
-	marks := make([]Mark, len(f.hits[page]))
+	spans := make([][2]int, len(f.hits[page]))
 	for i, h := range f.hits[page] {
-		g0, g1 := -1, -1
-		for _, g := range glyph[min(h.start, len(glyph)):min(h.end, len(glyph))] {
-			if g >= 0 {
-				if g0 < 0 {
-					g0 = int(g)
-				}
-				g1 = int(g)
-			}
-		}
-		marks[i] = selectText(t.Glyphs, g0, g1, page)
+		spans[i] = [2]int{h.start, h.end}
+	}
+	marks := make([]Mark, len(spans))
+	for i, g := range pdf.Locate(t.Glyphs, spans) {
+		marks[i] = selectText(t.Glyphs, g[0], g[1], page)
 	}
 	f.marks[page] = marks
 	return marks

@@ -1,0 +1,49 @@
+package pdf
+
+import (
+	"strings"
+	"testing"
+)
+
+// lines sets lines of text as glyphs, a line each.
+func lines(ls ...string) []Glyph {
+	var gs []Glyph
+	for i, l := range ls {
+		for _, r := range l {
+			gs = append(gs, Glyph{Code: r, Line: int32(i)})
+		}
+	}
+	return gs
+}
+
+func TestSearchText(t *testing.T) {
+	gs := lines("Flow over a vege-", "tated  bed", " Drag here")
+	text := SearchText(gs)
+	if want := "Flow over a vegetated bed Drag here"; text != want {
+		t.Fatalf("text %q", text)
+	}
+	// The hyphen is gone, and the word goes on with the next line's glyphs;
+	// a hit across it takes the hyphen's glyph too. The space between lines
+	// has none.
+	i := strings.Index(text, "vegetated")
+	got := Locate(gs, [][2]int{{i, i + 9}, {i + 9, i + 10}, {i + 10, i + 13}})
+	if got[0] != [2]int{12, 21} || got[1] != [2]int{22, 22} || got[2] != [2]int{24, 26} {
+		t.Fatalf("located %v", got)
+	}
+	if j := strings.Index(text, " Drag"); Locate(gs, [][2]int{{j, j + 1}})[0] != [2]int{-1, -1} {
+		t.Fatal("a space between lines has a glyph")
+	}
+	// A hyphen before a space, or at the end, stays; so does a line of only
+	// a hyphen's start.
+	for in, want := range map[string]string{
+		"a- \nb":  "a- b",
+		"a-":      "a-",
+		"-\nb":    "b",
+		" \n \na": "a",
+		"ş\nİ":    "ş İ",
+	} {
+		if got := SearchText(lines(strings.Split(in, "\n")...)); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

@@ -35,7 +35,7 @@ func refindApp(t *testing.T, marks []Mark, pages ...[]string) *App {
 	for i, lines := range pages {
 		gs := glyphs(lines...)
 		a.cache.add(result{task: textTask(i), text: pdf.Text{Glyphs: gs}})
-		a.indexPage(i, gs)
+		a.indexPage(i, pdf.SearchText(gs))
 	}
 	return a
 }

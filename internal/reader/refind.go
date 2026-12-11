@@ -16,7 +16,7 @@ import (
 // found stays Moved: kept in the record, not drawn.
 
 // indexForm is a highlight's text as the index holds it: lines joined as
-// pageText joins them, so a word broken across lines in one version matches
+// pdf.SearchText joins them, so a word broken across lines in one version matches
 // it whole in the other.
 func indexForm(text string) string {
 	var gs []pdf.Glyph
@@ -25,8 +25,7 @@ func indexForm(text string) string {
 			gs = append(gs, pdf.Glyph{Code: r, Line: int32(i)})
 		}
 	}
-	t, _, _ := pageText(gs)
-	return strings.TrimSpace(t)
+	return strings.TrimSpace(pdf.SearchText(gs))
 }
 
 // refindPage is the indexed page nearest m's old page whose text holds
@@ -56,25 +55,20 @@ func (a *App) refindPage(m Mark) int {
 // box around the match.
 func placeOn(m Mark, page int, gs []pdf.Glyph) (Mark, bool) {
 	want := indexForm(m.Text)
-	text, _, glyph := pageText(gs)
-	best, far := Mark{}, math.Inf(1)
+	text := pdf.SearchText(gs)
+	var spans [][2]int
 	for i := 0; ; {
 		j := strings.Index(text[i:], want)
 		if j < 0 {
 			break
 		}
 		i += j
-		g0, g1 := -1, -1
-		for _, g := range glyph[i : i+len(want)] {
-			if g >= 0 {
-				if g0 < 0 {
-					g0 = int(g)
-				}
-				g1 = int(g)
-			}
-		}
+		spans = append(spans, [2]int{i, i + len(want)})
 		i += len(want)
-		c := selectText(gs, g0, g1, page)
+	}
+	best, far := Mark{}, math.Inf(1)
+	for _, g := range pdf.Locate(gs, spans) {
+		c := selectText(gs, g[0], g[1], page)
 		if len(c.Quads) == 0 {
 			continue
 		}
