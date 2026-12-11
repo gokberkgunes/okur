@@ -9,6 +9,7 @@ import (
 	"okur/internal/reader"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 func main() {
@@ -42,7 +43,9 @@ func read(path string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	// O_NONBLOCK: opening a FIFO would wait for a writer. A regular file
+	// ignores it.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
