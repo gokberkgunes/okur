@@ -109,7 +109,7 @@ func TestMarkList(t *testing.T) {
 	a.press("m")
 	a.l.scroll = 0
 	a.press("b")
-	rows := a.rows()
+	rows := a.rows(0, a.entries())
 	if len(rows) != 2 || rows[0].sign != "a" || rows[0].text != "p2 second" || rows[1].sign != "b" || rows[1].page != "p.3" {
 		t.Fatalf("rows %+v", rows)
 	}
@@ -287,7 +287,7 @@ func TestUnplacedMarks(t *testing.T) {
 	if a.msg != "Mark y is not in this version" || a.l.scroll != 0 {
 		t.Fatalf("j onto y: %q, scroll %v", a.msg, a.l.scroll)
 	}
-	if rows := a.rows(); rows[1].page != "p.?" || rows[2].page != "p.?" {
+	if rows := a.rows(0, a.entries()); rows[1].page != "p.?" || rows[2].page != "p.?" {
 		t.Fatalf("rows %+v", rows)
 	}
 	a.handle(typed(0xff0d, 0))

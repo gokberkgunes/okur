@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"okur/internal/display"
+	"okur/internal/font"
 )
 
 // Two lists, each in a box in the middle of the window: the outline, as
@@ -28,6 +29,17 @@ type panel struct {
 	kind    int
 	at, top int   // the entry the cursor is on; the first entry shown
 	from    Place // where the marks list was opened
+	widths  widths
+}
+
+// widths are the open panel's widest entries, measured once for so many
+// entries in a font, with or without the outline the marks are named from:
+// a long outline is not measured at every key.
+type widths struct {
+	n, line             int
+	f                   *font.Font
+	outlined            bool
+	content, sign, page int
 }
 
 // row is a panel entry as shown: a sign column, the text indented by level,
@@ -40,12 +52,26 @@ type row struct {
 
 var outlineTask = task{outline: true}
 
-// rows lists the open panel's entries.
-func (a *App) rows() []row {
+// entries counts the open panel's entries.
+func (a *App) entries() int {
+	switch a.panel.kind {
+	case outlinePanel:
+		return len(a.outline)
+	case bookmarkPanel:
+		return len(a.record.Bookmarks)
+	}
+	return 0
+}
+
+// rows lists the open panel's entries from one up to another.
+func (a *App) rows(from, to int) []row {
+	n := a.entries()
+	from = max(0, min(from, n))
+	to = max(from, min(to, n))
 	var rows []row
 	switch a.panel.kind {
 	case outlinePanel:
-		for _, e := range a.outline {
+		for _, e := range a.outline[from:to] {
 			page := ""
 			if e.Page >= 0 {
 				page = fmt.Sprint(e.Page + 1)
@@ -53,7 +79,7 @@ func (a *App) rows() []row {
 			rows = append(rows, row{text: e.Title, level: e.Level, page: page})
 		}
 	case bookmarkPanel:
-		for _, b := range a.listed() {
+		for _, b := range a.listed()[from:to] {
 			page := fmt.Sprint("p.", b.Page+1)
 			if !a.placed(b) {
 				page = "p.?"
@@ -111,22 +137,31 @@ type listBox struct {
 	pageX, lineX                int
 }
 
-func (a *App) listBox(cw, ch int, u ui, rows []row, title string) listBox {
+func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 	pad, gap, zero := 2*u.pad, u.f.Width("  "), u.f.Width("0")
 	b := listBox{pad: pad}
-	// The marks' columns: the letter, the page, the line.
-	content := 0
-	for _, r := range rows {
-		b.pageX, b.lineX = max(b.pageX, u.f.Width(r.sign)), max(b.lineX, u.f.Width(r.page))
-	}
-	b.pageX += gap
-	b.lineX += b.pageX + gap
-	for _, r := range rows {
-		if a.panel.kind == bookmarkPanel {
-			content = max(content, b.lineX+u.f.Width(r.text))
-		} else {
-			content = max(content, min(r.level, 8)*gap+u.f.Width(r.text)+2*gap+u.f.Width(r.page))
+	n := a.entries()
+	if m := &a.panel.widths; m.n != n || m.line != u.line || m.f != u.f || m.outlined != a.outlined {
+		*m = widths{n: n, line: u.line, f: u.f, outlined: a.outlined}
+		rows := a.rows(0, n)
+		for _, r := range rows {
+			m.sign, m.page = max(m.sign, u.f.Width(r.sign)), max(m.page, u.f.Width(r.page))
 		}
+		for _, r := range rows {
+			if a.panel.kind == bookmarkPanel {
+				m.content = max(m.content, u.f.Width(r.text))
+			} else {
+				m.content = max(m.content, min(r.level, 8)*gap+u.f.Width(r.text)+2*gap+u.f.Width(r.page))
+			}
+		}
+	}
+	// The marks' columns: the letter, the page, the line.
+	m := a.panel.widths
+	b.pageX = m.sign + gap
+	b.lineX = b.pageX + m.page + gap
+	content := m.content
+	if a.panel.kind == bookmarkPanel {
+		content += b.lineX
 	}
 	most := max(1, min(cw-4*u.pad, 100*zero))
 	b.w = min(most, max(content, u.f.Width(title), 40*zero)+2*pad)
@@ -135,7 +170,7 @@ func (a *App) listBox(cw, ch int, u ui, rows []row, title string) listBox {
 		room = ch / 2
 	}
 	b.fit = max(1, (room-2*pad+u.step-u.line)/u.step-1)
-	shown := min(len(rows), b.fit)
+	shown := min(n, b.fit)
 	b.h = (1+shown)*u.step - (u.step - u.line) + 2*pad
 	b.x, b.y = max(0, (cw-b.w)/2), max(0, (ch-b.h)/2)
 	b.first = b.y + pad + u.step
@@ -144,12 +179,12 @@ func (a *App) listBox(cw, ch int, u ui, rows []row, title string) listBox {
 
 // box is the open panel's box in the window's body.
 func (a *App) box() listBox {
-	return a.listBox(a.l.width, a.l.height, a.ui(), a.rows(), a.panelTitle())
+	return a.listBox(a.l.width, a.l.height, a.ui(), a.panelTitle())
 }
 
 // panelTitle heads the open panel's box.
 func (a *App) panelTitle() string {
-	n := len(a.rows())
+	n := a.entries()
 	switch {
 	case a.panel.kind == bookmarkPanel && n == 0:
 		return "MARKS    none yet: m marks the line under the pointer"
@@ -166,7 +201,7 @@ func (a *App) panelTitle() string {
 // panelAction does a key's action in the open panel.
 func (a *App) panelAction(action string, count int, numbered bool) {
 	p := &a.panel
-	n := len(a.rows())
+	n := a.entries()
 	fit := a.box().fit
 	was := p.at
 	switch action {
@@ -212,7 +247,7 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 		a.backOut()
 		return
 	}
-	p.at = max(0, min(p.at, len(a.rows())-1)) // the list may have changed
+	p.at = max(0, min(p.at, a.entries()-1)) // the list may have changed
 	if bs := a.listed(); p.kind == bookmarkPanel && p.at != was && p.at < len(bs) {
 		a.goMark(bs[p.at], false)
 	}
@@ -269,7 +304,7 @@ func (a *App) panelPointer(e display.Event) {
 			return
 		}
 		i := a.panel.top + int(math.Floor((e.Y-float64(b.first-lead))/float64(u.step)))
-		if e.Y < float64(b.first-lead) || i >= len(a.rows()) {
+		if e.Y < float64(b.first-lead) || i >= a.entries() {
 			return
 		}
 		if a.panel.kind == outlinePanel {
@@ -296,16 +331,16 @@ func (a *App) panelPointer(e display.Event) {
 // cursor's on the selection color. A mark's letter is in mark_color.
 func (a *App) paintPanel(c canvas, u ui) {
 	p := &a.panel
-	rows, title := a.rows(), a.panelTitle()
-	b := a.listBox(c.w, c.h, u, rows, title)
-	p.at = max(0, min(p.at, len(rows)-1))
+	title := a.panelTitle()
+	b := a.listBox(c.w, c.h, u, title)
+	p.at = max(0, min(p.at, a.entries()-1))
 	p.top = max(0, min(p.top, p.at), p.at-b.fit+1)
 	bar, text, mark := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text, 0xff000000|a.cfg.MarkColor
 	c.rect(b.x, b.y, b.w, b.h, bar)
 	x, right, gap, lead := b.x+b.pad, b.x+b.w-b.pad, u.f.Width("  "), (u.step-u.line)/2
 	c.text(u, clip(u, title, right-x), x, b.first-u.step, text)
-	for i := p.top; i < min(len(rows), p.top+b.fit); i++ {
-		r := rows[i]
+	for i, r := range a.rows(p.top, p.top+b.fit) {
+		i += p.top
 		y := b.first + (i-p.top)*u.step
 		color, sign := text, mark
 		if i == p.at {
