@@ -130,7 +130,11 @@ type App struct {
 	cfg                      config.Config
 	keys                     keymap
 	cfgPath                  string
-	cfgSeen                  time.Time // the config file's time when last read
+	cfgSeen                  time.Time   // the config file's time when last read
+	saved, seen              Place       // the place last saved; the place last seen
+	seenAt                   time.Time   // when the view came to the place last seen
+	placeKnown               bool        // saved and seen are set
+	saveTimer                *time.Timer // wakes the loop to save the place
 	font                     *font.Font
 }
 
@@ -163,6 +167,11 @@ func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, erro
 	a.font = f // a new config may change it: Run closes the last
 	defer func() { a.font.Close() }()
 	defer a.render.start(client, func() (worker, error) { return open() }, cfg.Workers, win.Wake)()
+	defer func() {
+		if a.saveTimer != nil {
+			a.saveTimer.Stop() // no wake after the window is gone
+		}
+	}()
 	for !a.quit {
 		events, open, err := win.Poll()
 		if err != nil {
@@ -184,6 +193,7 @@ func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, erro
 				a.refresh = false
 			}
 		}
+		a.savePlace(time.Now(), win.Wake)
 	}
 	if a.ready {
 		_, err := store.Save(a.l.place(a.zoom), nil)
@@ -191,6 +201,39 @@ func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, erro
 	}
 	return nil
 }
+
+// saveDelay is how long the view stays put before its place is saved.
+const saveDelay = 3 * time.Second
+
+// savePlace saves the place once the view has stayed put for saveDelay, so
+// a crash or a kill loses at most the last few seconds of reading. wake
+// brings the loop back when the delay is up.
+func (a *App) savePlace(now time.Time, wake func()) {
+	if !a.ready {
+		return
+	}
+	p := a.l.place(a.zoom)
+	switch {
+	case !a.placeKnown:
+		a.saved, a.seen, a.placeKnown = p, p, true // where okur opened
+	case p == a.saved:
+		a.seen = p // back where it was saved
+	case p != a.seen:
+		a.seen, a.seenAt = p, now
+		if a.saveTimer == nil {
+			a.saveTimer = time.AfterFunc(saveDelay, wake)
+		} else {
+			a.saveTimer.Reset(saveDelay)
+		}
+	case now.Sub(a.seenAt) >= saveDelay:
+		a.saved = p
+		if _, err := a.store.Save(p, nil); err != nil {
+			a.msg = "Place not saved: " + err.Error()
+			a.dirty = true
+		}
+	}
+}
+
 func (a *App) collect() {
 	for _, r := range a.render.collect() {
 		page := int(r.task.tile.Page)

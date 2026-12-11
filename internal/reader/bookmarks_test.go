@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"okur/internal/config"
 	"okur/internal/display"
@@ -356,5 +357,43 @@ func TestMarkSaveErrors(t *testing.T) {
 	failed("d in the list")
 	if len(a.record.Bookmarks) != 1 {
 		t.Fatalf("marks %+v", a.record.Bookmarks)
+	}
+}
+
+// The place is saved once the view stays put for saveDelay, not at every
+// move, and not on opening.
+func TestPlaceSavedWhileReading(t *testing.T) {
+	a := markApp(t)
+	wakes := 0
+	wake := func() { wakes++ }
+	stored := func() Place {
+		r, err := a.store.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Place
+	}
+	t0 := time.Now()
+	a.savePlace(t0, wake) // where it opened: nothing to save
+	before := stored()
+	a.l.scroll = a.l.tops[2]
+	a.savePlace(t0.Add(time.Second), wake)
+	a.savePlace(t0.Add(3*time.Second), wake)
+	if stored() != before {
+		t.Fatal("saved while still moving")
+	}
+	a.savePlace(t0.Add(4*time.Second), wake)
+	if got := stored(); got != a.l.place(a.zoom) || got.Page != 2 {
+		t.Fatalf("saved %+v", got)
+	}
+	a.saveTimer.Stop()
+	// Away and back before the delay: nothing to save.
+	a.l.scroll = a.l.tops[1]
+	a.savePlace(t0.Add(5*time.Second), wake)
+	a.l.scroll = a.l.tops[2]
+	a.savePlace(t0.Add(6*time.Second), wake)
+	a.saveTimer.Stop()
+	if a.seen != a.saved {
+		t.Fatal("back at the saved place, still waiting to save")
 	}
 }
