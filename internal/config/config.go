@@ -202,10 +202,11 @@ var special = []string{"Tab", "Space", "Return", "BackSpace", "Delete", "Home", 
 
 // validKey reports whether okur can tell a key by this name: one character
 // as typed, or a special name, either with Ctrl+ in front; a special name
-// may also have Shift+. A comma joins two keys into a sequence.
+// may also have Shift+. A comma joins two keys into a sequence. A digit
+// cannot start a key: digits are counts, as in 12G.
 func validKey(key string) bool {
 	parts := strings.Split(key, ",")
-	if len(parts) > 2 {
+	if len(parts) > 2 || (len(parts[0]) == 1 && parts[0][0] >= '0' && parts[0][0] <= '9') {
 		return false
 	}
 	for _, p := range parts {

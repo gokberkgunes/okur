@@ -78,6 +78,8 @@ func TestBad(t *testing.T) {
 		"[keys]\nquit = Ctl+q":              "bad config line 2: Ctl+q",
 		"[keys]\nquit = Shift+q":            "bad config line 2: Shift+q",
 		"[keys]\nquit = a,b,c":              "bad config line 2: a,b,c",
+		"[keys]\nscroll_down = 1":           "bad config line 2: 1",
+		"[keys]\nquit = 5,q":                "bad config line 2: 5,q",
 		"[keys]\nquit = x\nquit = y":        "bad config line 3: quit",
 		"[keys]\nstatusbar = B":             "bad config line 2: statusbar",
 		// j still scrolls down: a key may do one thing.
