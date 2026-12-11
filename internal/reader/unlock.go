@@ -26,6 +26,11 @@ func Unlock(win *display.Window, c *pdf.Client, cfg config.Config, f *font.Font)
 			if e.Kind != display.Key {
 				continue
 			}
+			if pasteKey(e) {
+				p.typed, p.at = paste(p.typed, p.at, win.Paste(), 256)
+				p.wrong = false
+				continue
+			}
 			switch p.key(e) {
 			case quit:
 				return "", false, nil

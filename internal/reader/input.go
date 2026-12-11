@@ -302,6 +302,12 @@ func (a *App) key(e display.Event) {
 				a.find(dir)
 			}
 		default:
+			if pasteKey(e) {
+				if a.win != nil {
+					*field, a.at = paste(*field, a.at, a.win.Paste(), 1024)
+				}
+				return
+			}
 			*field, a.at = edit(*field, a.at, e, 1024)
 		}
 		return

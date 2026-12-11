@@ -59,6 +59,10 @@ struct window {
   struct zxdg_decoration_manager_v1 *decorations;
   struct zxdg_toplevel_decoration_v1 *decoration;
   char *copy, *primary;
+  // The clipboard as another client offers it, when it holds text, and the
+  // offer being announced; each with the text type to ask for.
+  struct wl_data_offer *clip, *pending;
+  const char *clip_mime, *pending_mime;
   uint32_t serial, entered;
   // The window is width × height surface units; buffers have scale/120
   // pixels per unit, fractional where the compositor supports it.
@@ -495,6 +499,18 @@ static void cancel_primary(void *d, struct zwp_primary_selection_source_v1 *s) {
 }
 static const struct zwp_primary_selection_source_v1_listener primary_events = {
     .send = send_primary, .cancelled = cancel_primary};
+// window_own_copy is the text okur put on the clipboard, while it is still
+// there: asking the compositor for it would wait on okur itself.
+const char *window_own_copy(window *w) { return w->source ? w->copy : NULL; }
+// window_paste asks the clipboard's owner to write its text into fd: -1 if
+// the clipboard holds no text.
+int window_paste(window *w, int fd) {
+  if (!w->clip)
+    return -1;
+  wl_data_offer_receive(w->clip, w->clip_mime, fd);
+  wl_display_flush(w->display);
+  return 0;
+}
 // window_select offers text as the primary selection, which a middle click
 // pastes elsewhere, as selecting does on X11 and in zathura.
 int window_select(window *w, const char *text) {
@@ -517,23 +533,55 @@ int window_select(window *w, const char *text) {
                                                 w->primary_source, w->serial);
   return 0;
 }
-// okur never pastes: offers from other clients are dropped.
-static void offer_mime(void *d, struct wl_data_offer *o, const char *m) {}
+// Of the clipboard's offers, okur keeps the last one with text, for
+// window_paste. Drag and drop offers are dropped.
+static void offer_mime(void *d, struct wl_data_offer *o, const char *m) {
+  window *w = d;
+  if (o != w->pending)
+    return;
+  // UTF-8 first, then the X11 name for it, then plain text.
+  static const char *ranked[] = {"text/plain;charset=utf-8", "UTF8_STRING",
+                                 "text/plain"};
+  for (int i = 0; i < 3; i++) {
+    if (!strcmp(m, ranked[i])) {
+      for (int j = 0; j < i; j++)
+        if (w->pending_mime == ranked[j])
+          return;
+      w->pending_mime = ranked[i];
+      return;
+    }
+  }
+}
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) {}
 static const struct wl_data_offer_listener offer_events = {
     .offer = offer_mime, .source_actions = offer_action, .action = offer_action};
 static void offer(void *d, struct wl_data_device *dev,
                   struct wl_data_offer *o) {
-  wl_data_offer_add_listener(o, &offer_events, NULL);
+  window *w = d;
+  w->pending = o;
+  w->pending_mime = NULL;
+  wl_data_offer_add_listener(o, &offer_events, w);
 }
 static void selection(void *d, struct wl_data_device *dev,
                       struct wl_data_offer *o) {
-  if (o)
+  window *w = d;
+  if (w->clip && w->clip != o)
+    wl_data_offer_destroy(w->clip);
+  w->clip = NULL;
+  if (o && o == w->pending && w->pending_mime) {
+    w->clip = o;
+    w->clip_mime = w->pending_mime;
+  } else if (o) {
     wl_data_offer_destroy(o);
+  }
+  w->pending = NULL;
 }
 static void drag_enter(void *d, struct wl_data_device *dev, uint32_t s,
                        struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y,
                        struct wl_data_offer *o) {
+  window *w = d;
+  if (o == w->pending)
+    w->pending = NULL;
   if (o)
     wl_data_offer_destroy(o);
 }
@@ -732,6 +780,8 @@ void window_close(window *w) {
   discard(&w->buffers[0]);
   discard(&w->buffers[1]);
   discard(&w->arrow);
+  if (w->clip)
+    wl_data_offer_destroy(w->clip);
   if (w->source)
     wl_data_source_destroy(w->source);
   free(w->copy);

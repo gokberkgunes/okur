@@ -12,6 +12,8 @@ void window_toggle_fullscreen(window *w);
 void window_present(window *w);
 void window_close(window *w);
 int window_copy(window *w, const char *text);
+const char *window_own_copy(window *w);
+int window_paste(window *w, int fd);
 extern void input(int kind, int key, double x, double y, int mods,
                   uint32_t text);
 #endif

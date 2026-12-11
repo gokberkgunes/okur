@@ -2,6 +2,7 @@ package reader
 
 import (
 	"okur/internal/display"
+	"strings"
 	"unicode"
 )
 
@@ -10,7 +11,7 @@ import (
 // Ctrl+k all after it; Ctrl+a and Ctrl+e, Home and End go to the start and
 // the end; Left and Right, Ctrl+b and Ctrl+f move a letter, Ctrl+Left and
 // Ctrl+Right a word; BackSpace or Ctrl+h deletes the letter before the
-// cursor, Delete or Ctrl+d the one under it.
+// cursor, Delete or Ctrl+d the one under it. Ctrl+v or Shift+Insert pastes.
 
 const (
 	keyBackSpace = 0xff08
@@ -90,4 +91,30 @@ func withCursor(s string, at int) string {
 		return s + "_"
 	}
 	return string(r[:at]) + "|" + string(r[at:])
+}
+
+// paste puts text into the line s at the cursor at: white space, a line
+// break too, as a space, other control characters left out, up to limit
+// runes in all.
+func paste(s string, at int, text string, limit int) (string, int) {
+	r := []rune(s)
+	at = max(0, min(at, len(r)))
+	var in []rune
+	for _, c := range strings.ToValidUTF8(text, "") {
+		if len(r)+len(in) >= limit {
+			break
+		}
+		switch {
+		case unicode.IsSpace(c):
+			in = append(in, ' ')
+		case unicode.IsPrint(c):
+			in = append(in, c)
+		}
+	}
+	return string(append(r[:at:at], append(in, r[at:]...)...)), at + len(in)
+}
+
+// pasteKey reports whether e asks to paste: Ctrl+v, or Shift+Insert.
+func pasteKey(e display.Event) bool {
+	return e.Mods == 1 && e.Key == 'v' || e.Mods == 2 && e.Key == 0xff63
 }

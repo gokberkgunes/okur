@@ -62,3 +62,21 @@ func TestEdit(t *testing.T) {
 		t.Fatalf("Ctrl+u left %q", a.query)
 	}
 }
+
+func TestPaste(t *testing.T) {
+	s, at := paste("ab", 1, "x\ny\tz\x00\xff", 1024)
+	if s != "ax y zb" || at != 6 {
+		t.Fatalf("%q at %d", s, at)
+	}
+	if s, at := paste("ab", 2, "cdef", 4); s != "abcd" || at != 4 {
+		t.Fatalf("past the limit: %q at %d", s, at)
+	}
+	for _, e := range []display.Event{{Key: 'v', Mods: 1}, {Key: 0xff63, Mods: 2}} {
+		if !pasteKey(e) {
+			t.Fatalf("%+v does not paste", e)
+		}
+	}
+	if pasteKey(display.Event{Key: 'v', Text: 'v'}) {
+		t.Fatal("v pastes")
+	}
+}

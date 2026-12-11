@@ -10,9 +10,11 @@ package display
 import "C"
 import (
 	"errors"
+	"io"
 	"os"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -125,6 +127,30 @@ func (w *Window) Copy(text string) bool {
 	s := C.CString(text)
 	defer C.free(unsafe.Pointer(s))
 	return C.window_copy(w.native, s) == 0
+}
+
+// Paste returns the clipboard's text, at most 64 KiB, or "" if it holds
+// none. It waits at most half a second for the program that copied it.
+func (w *Window) Paste() string {
+	if s := C.window_own_copy(w.native); s != nil {
+		return C.GoString(s)
+	}
+	var p [2]int
+	if syscall.Pipe2(p[:], syscall.O_CLOEXEC) != nil {
+		return ""
+	}
+	if C.window_paste(w.native, C.int(p[1])) < 0 {
+		syscall.Close(p[0])
+		syscall.Close(p[1])
+		return ""
+	}
+	syscall.Close(p[1]) // the compositor passed on its own copy
+	syscall.SetNonblock(p[0], true)
+	f := os.NewFile(uintptr(p[0]), "paste")
+	defer f.Close()
+	f.SetReadDeadline(time.Now().Add(time.Second / 2))
+	b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+	return string(b)
 }
 
 // Select offers text as the primary selection, which a middle click pastes.
