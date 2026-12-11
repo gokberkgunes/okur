@@ -7,6 +7,7 @@ import (
 	"okur/internal/pdf"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 // glyphs sets lines of text as glyphs, 5 points wide and a line 12 apart.
@@ -27,6 +28,26 @@ func glyphs(lines ...string) []pdf.Glyph {
 func TestFold(t *testing.T) {
 	if lower := strings.Map(fold, "KELVIN \u212a"); lower != "kelvin \u212a" {
 		t.Fatalf("fold %q", lower)
+	}
+	// lower is strings.Map(fold, s), faster; a text with no capitals is
+	// shared.
+	r := rand.New(rand.NewSource(1))
+	parts := []string{"a", "Z", "ş", "Ş", "İ", "ı", "\u212a", "Σ", " ", "É"}
+	for range 100000 {
+		var b strings.Builder
+		for range r.Intn(12) {
+			b.WriteString(parts[r.Intn(len(parts))])
+		}
+		if s := b.String(); lower(s) != strings.Map(fold, s) {
+			t.Fatalf("lower(%q) = %q, want %q", s, lower(s), strings.Map(fold, s))
+		}
+	}
+	// A broken byte stays, so offsets still fit.
+	if got := lower("A\xffB"); got != "a\xffb" {
+		t.Fatalf("lower broken text: %q", got)
+	}
+	if s := "no capitals here"; unsafe.StringData(lower(s)) != unsafe.StringData(s) {
+		t.Fatal("lower copied a text with no capitals")
 	}
 }
 

@@ -53,6 +53,38 @@ type finder struct {
 
 func indexTask(page int) task { return task{index: true, tile: pdf.Tile{Page: int32(page)}} }
 
+// lower is s in lower case, letter for letter at the same byte offsets.
+// ASCII letters, most of a paper, are lowered byte by byte. A page with no
+// capitals shares its text.
+func lower(s string) string {
+	var b []byte
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if 'A' <= c && c <= 'Z' {
+				if b == nil {
+					b = []byte(s)
+				}
+				b[i] = c + 'a' - 'A'
+			}
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if l := fold(r); l != r {
+			if b == nil {
+				b = []byte(s)
+			}
+			utf8.EncodeRune(b[i:], l)
+		}
+		i += n
+	}
+	if b == nil {
+		return s
+	}
+	return string(b)
+}
+
 // fold lowers a letter's case, unless that would change its length in bytes.
 func fold(r rune) rune {
 	if l := unicode.ToLower(r); utf8.RuneLen(l) == utf8.RuneLen(r) {
@@ -86,7 +118,7 @@ func (a *App) indexPage(page int, text string) {
 	if a.index.ready[page] {
 		return
 	}
-	a.index.text[page], a.index.lower[page] = text, strings.Map(fold, text)
+	a.index.text[page], a.index.lower[page] = text, lower(text)
 	a.index.ready[page] = true
 	a.index.left--
 	// The plan's pages are done, and no frame asked for more: draw to.
