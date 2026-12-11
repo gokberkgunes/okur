@@ -122,6 +122,7 @@ type App struct {
 	msg                      string
 	digits                   string
 	selectedID, note         string
+	at                       int // the cursor in the query or note being typed
 	deleted                  [][]Mark // highlights deleted, the last last, for undo_delete
 	editingNote              bool
 	query                    string
@@ -391,12 +392,12 @@ func (a *App) draw(c canvas, dpi float64) {
 	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/dpi*100)))
 	switch {
 	case a.editingNote:
-		status += "    NOTE: " + a.note
+		status += "    NOTE: " + withCursor(a.note, a.at)
 	case a.editing:
 		if a.reverseQuery {
-			status += "    ?" + a.query
+			status += "    ?" + withCursor(a.query, a.at)
 		} else {
-			status += "    /" + a.query
+			status += "    /" + withCursor(a.query, a.at)
 		}
 	case a.prefix != "":
 		status += "    " + a.digits + a.prefix

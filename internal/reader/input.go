@@ -281,7 +281,7 @@ func (a *App) key(e display.Event) {
 		return
 	}
 	if a.editing || a.editingNote {
-		if e.Mods&^2 != 0 {
+		if e.Mods&^3 != 0 {
 			return
 		}
 		field := &a.query
@@ -301,15 +301,8 @@ func (a *App) key(e display.Event) {
 				}
 				a.find(dir)
 			}
-		case 0xff08:
-			r := []rune(*field)
-			if len(r) > 0 {
-				*field = string(r[:len(r)-1])
-			}
 		default:
-			if e.Text != 0 && unicode.IsPrint(e.Text) && len(*field) < 1024 {
-				*field += string(e.Text)
-			}
+			*field, a.at = edit(*field, a.at, e, 1024)
 		}
 		return
 	}

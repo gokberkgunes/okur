@@ -273,6 +273,49 @@ matches across lines.
 A search right after opening waits for the pages before its match;
 .I +
 after the count means pages are still being read.
+.SH TYPING
+A search, a note and a password are typed as in a shell:
+.B ctrl-w
+deletes the word before the cursor,
+.B ctrl-u
+all before it,
+.B ctrl-k
+all after it;
+.B ctrl-a
+and
+.BR ctrl-e ,
+.B home
+and
+.BR end ,
+go to the start and the end;
+.B left
+and
+.BR right ,
+.B ctrl-b
+and
+.BR ctrl-f ,
+move a letter,
+.B ctrl-left
+and
+.B ctrl-right
+a word;
+.B backspace
+or
+.B ctrl-h
+deletes the letter before the cursor,
+.B delete
+or
+.B ctrl-d
+the one under it.
+The cursor is
+.I _
+at the end and
+.I |
+before a letter.
+.B enter
+submits,
+.B esc
+cancels.
 .SH NEW VERSIONS
 A new version of a paper, such as the next arXiv version, has new content.
 Saved where the old one was, under the same name, it takes over the old

@@ -176,7 +176,7 @@ func (a *App) shownNote() (*Mark, string) {
 			m := &a.record.Highlights[i]
 			if m.ID == a.selectedID && !m.Moved && m.Page >= first && m.Page <= last {
 				if a.editingNote {
-					return m, a.note + "_"
+					return m, withCursor(a.note, a.at)
 				}
 				return m, m.Note
 			}

@@ -240,7 +240,7 @@ func (a *App) normalKey(e display.Event) {
 	case "previous_mark":
 		a.nextMark(-1, count)
 	case "find_forward", "find_backward":
-		a.query = ""
+		a.query, a.at = "", 0
 		a.editing = true
 		a.reverseQuery = action == "find_backward"
 	case "next_match":
@@ -262,6 +262,7 @@ func (a *App) normalKey(e display.Event) {
 	case "edit_note":
 		if a.selectedID != "" {
 			a.editingNote = true
+			a.at = len([]rune(a.note))
 		}
 	case "copy":
 		if text := a.selectedText(); text != "" && a.win.Copy(text) {

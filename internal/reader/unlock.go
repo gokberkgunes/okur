@@ -3,7 +3,6 @@ package reader
 import (
 	"errors"
 	"strings"
-	"unicode"
 
 	"okur/internal/config"
 	"okur/internal/display"
@@ -33,11 +32,11 @@ func Unlock(win *display.Window, c *pdf.Client, cfg config.Config, f *font.Font)
 			case typing:
 				continue
 			}
-			switch err := c.Unlock(string(p.typed)); {
+			switch err := c.Unlock(p.typed); {
 			case err == nil:
-				return string(p.typed), true, nil
+				return p.typed, true, nil
 			case errors.Is(err, pdf.ErrPassword):
-				p.wrong, p.typed = true, p.typed[:0]
+				p.wrong, p.typed, p.at = true, "", 0
 			default:
 				return "", false, err
 			}
@@ -53,7 +52,8 @@ func Unlock(win *display.Window, c *pdf.Client, cfg config.Config, f *font.Font)
 }
 
 type prompt struct {
-	typed []rune
+	typed string
+	at    int // the cursor
 	wrong bool
 }
 
@@ -70,14 +70,11 @@ func (p *prompt) key(e display.Event) int {
 		return quit
 	case 0xff0d:
 		return submit
-	case 0xff08:
-		if len(p.typed) > 0 {
-			p.typed = p.typed[:len(p.typed)-1]
-		}
 	default:
-		if e.Text != 0 && unicode.IsPrint(e.Text) && len(p.typed) < 256 {
-			p.typed = append(p.typed, e.Text)
-			p.wrong = false
+		if e.Mods&^3 == 0 {
+			typed := p.typed
+			p.typed, p.at = edit(p.typed, p.at, e, 256)
+			p.wrong = p.wrong && p.typed == typed
 		}
 	}
 	return typing
@@ -89,7 +86,10 @@ func (p *prompt) paint(c canvas, dpi float64, cfg config.Config, f *font.Font) {
 	f.Scale(max(1, dpi))
 	u := measures(f)
 	c.rect(0, 0, c.w, c.h, 0xff000000|cfg.Background)
-	lines := []string{"Password", strings.Repeat("•", min(len(p.typed), 32)) + "_"}
+	// A dot for each letter, at most 32, and the cursor among them.
+	n := len([]rune(p.typed))
+	shown := min(n, 32)
+	lines := []string{"Password", withCursor(strings.Repeat("•", shown), max(0, p.at-(n-shown)))}
 	if p.wrong {
 		lines = append(lines, "Wrong password. Esc quits.")
 	}
