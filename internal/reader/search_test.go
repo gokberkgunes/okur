@@ -194,3 +194,36 @@ func TestIndexComesLast(t *testing.T) {
 }
 
 func (textSource) Outline() ([]pdf.Entry, error) { return nil, nil }
+
+// A long document is planned for the index a batch at a time; an idle
+// window draws once a batch is done, and so indexes it all.
+func TestIndexBatches(t *testing.T) {
+	src := textSource{flatSource{make(map[pdf.Tile]int)}, new([]task)}
+	sizes := make([]pdf.Size, 3*indexBatch)
+	for i := range sizes {
+		sizes[i] = pdf.Size{W: 612, H: 792}
+	}
+	a := newApp(sizes, Store{}, Record{}, config.Default())
+	c := canvas{make([]uint32, 900*720), 900, 720}
+	a.dirty = true
+	draws := 0
+	for range 10 * len(sizes) {
+		if a.dirty {
+			a.dirty = false
+			a.draw(c, 1)
+			draws++
+			if len(a.plan[5]) > indexBatch {
+				t.Fatalf("%d pages planned for the index", len(a.plan[5]))
+			}
+		}
+		next, ok := a.render.take(-1)
+		if !ok {
+			break
+		}
+		a.render.finish(perform(src, next))
+		a.collect()
+	}
+	if a.index.left != 0 || draws > 20 {
+		t.Fatalf("%d pages left after %d draws", a.index.left, draws)
+	}
+}

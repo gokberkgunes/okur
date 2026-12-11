@@ -21,7 +21,12 @@ type index struct {
 	text, lower []string
 	ready       []bool
 	left        int // pages not yet indexed
+	batch       int // pages the plan still asks for
 }
+
+// indexBatch is how many pages the plan asks the index for at a time: a
+// document of thousands of pages is not planned whole at every frame.
+const indexBatch = 256
 
 func (x *index) size(n int) {
 	if len(x.ready) != n {
@@ -84,6 +89,10 @@ func (a *App) indexPage(page int, text string) {
 	a.index.text[page], a.index.lower[page] = text, strings.Map(fold, text)
 	a.index.ready[page] = true
 	a.index.left--
+	// The plan's pages are done, and no frame asked for more: draw to.
+	if a.index.batch--; a.index.batch == 0 && a.index.left > 0 {
+		a.dirty = true
+	}
 	// The whole index lets highlights from an earlier version be found
 	// again, which happens while drawing: draw, even with nothing else to.
 	if a.index.left == 0 && !a.refound {
@@ -96,9 +105,9 @@ func (a *App) indexPage(page int, text string) {
 	}
 }
 
-// planIndex asks for the pages not yet indexed, from the page in view on,
-// after all else. A search waiting for pages has them come right after the
-// pages in view.
+// planIndex asks for the next indexBatch pages not yet indexed, from the
+// page in view on, after all else. A search waiting for pages has them come
+// right after the pages in view.
 func (a *App) planIndex(first int) {
 	n := len(a.l.sizes)
 	a.index.size(n)
@@ -109,11 +118,13 @@ func (a *App) planIndex(first int) {
 	if f := &a.found; f.waiting {
 		from, dir, priority = f.from, f.dir, 1
 	}
-	for k := range n {
+	a.index.batch = 0
+	for k := 0; k < n && a.index.batch < indexBatch; k++ {
 		p := ((from+dir*k)%n + n) % n
 		if a.index.ready[p] {
 			continue
 		}
+		a.index.batch++
 		// A page whose text is coming for the view is indexed from it.
 		if _, ok := a.planned[textTask(p)]; ok {
 			a.request(textTask(p), priority)
