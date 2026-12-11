@@ -117,4 +117,14 @@ func TestHighlightList(t *testing.T) {
 	if a.panel.kind != noPanel || a.l.place(a.zoom) != from || a.selectedID != "" {
 		t.Fatal("Escape did not go back")
 	}
+	// Ctrl+Shift+z brings both parts back, saved and selected; then nothing.
+	a.handle(typed('Z', 3))
+	saved, _ := a.store.load()
+	if a.selectedID != "two" || len(saved.Highlights) != 5 || a.msg != "Highlight restored" {
+		t.Fatalf("undo: selected %q, %d saved, %q", a.selectedID, len(saved.Highlights), a.msg)
+	}
+	a.handle(typed('Z', 3))
+	if a.msg != "Nothing to undo" || len(a.record.Highlights) != 5 {
+		t.Fatalf("second undo: %q", a.msg)
+	}
 }

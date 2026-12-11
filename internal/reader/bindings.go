@@ -253,6 +253,8 @@ func (a *App) normalKey(e display.Event) {
 		if a.selectedID != "" {
 			a.changeMark('d')
 		}
+	case "undo_delete":
+		a.undoDelete()
 	case "cycle_color":
 		if a.selectedID != "" {
 			a.changeMark('c')

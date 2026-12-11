@@ -122,6 +122,7 @@ type App struct {
 	msg                      string
 	digits                   string
 	selectedID, note         string
+	deleted                  [][]Mark // highlights deleted, the last last, for undo_delete
 	editingNote              bool
 	query                    string
 	editing                  bool

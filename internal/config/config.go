@@ -40,7 +40,7 @@ var Actions = []string{
 	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
 	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
-	"delete_highlight", "edit_note", "cycle_color",
+	"delete_highlight", "undo_delete", "edit_note", "cycle_color",
 }
 
 // Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
@@ -63,7 +63,7 @@ func Default() Config {
 			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "toggle_highlights": {"g,h"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
-			"delete_highlight": {"d,h", "Delete"}, "edit_note": {"e"}, "cycle_color": {"c"},
+			"delete_highlight": {"d,h", "Delete"}, "undo_delete": {"Ctrl+Z"}, "edit_note": {"e"}, "cycle_color": {"c"},
 		}}
 }
 

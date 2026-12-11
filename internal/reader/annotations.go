@@ -56,9 +56,17 @@ func (a *App) markAt(page int, p pdf.Point) *Mark {
 	return nil
 }
 func (a *App) changeMark(key int) {
+	var deleted []Mark
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
 		if key == 'd' {
-			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == a.selectedID })
+			var gone []Mark
+			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool {
+				if m.ID == a.selectedID {
+					gone = append(gone, m)
+				}
+				return m.ID == a.selectedID
+			})
+			deleted = gone
 			return
 		}
 		for i := range r.Highlights {
@@ -78,11 +86,39 @@ func (a *App) changeMark(key int) {
 	}
 	a.record = r
 	if key == 'd' {
+		if len(deleted) > 0 {
+			a.deleted = append(a.deleted, deleted)
+		}
 		a.selectedID = ""
 		a.msg = "Highlight deleted"
 	} else {
 		a.msg = "Highlight updated"
 	}
+}
+
+// undoDelete brings back the last highlight deleted, all its parts, as it
+// was, and selects it. Each undo goes one deletion further back.
+func (a *App) undoDelete() {
+	if len(a.deleted) == 0 {
+		a.msg = "Nothing to undo"
+		return
+	}
+	back := a.deleted[len(a.deleted)-1]
+	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
+		for _, m := range back {
+			if !slices.ContainsFunc(r.Highlights, func(h Mark) bool { return h.ID == m.ID && h.Page == m.Page }) {
+				r.Highlights = append(r.Highlights, m)
+			}
+		}
+	})
+	if err != nil {
+		a.msg = err.Error()
+		return
+	}
+	a.deleted = a.deleted[:len(a.deleted)-1]
+	a.record = r
+	a.selectedID = back[0].ID
+	a.msg = "Highlight restored"
 }
 
 // highlightColor is a highlight's color from the config's list. A list made
