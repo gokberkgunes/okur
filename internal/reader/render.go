@@ -171,11 +171,6 @@ func (r *renderer) takeLocked(page int32) (task, bool) {
 	r.running[t] = true
 	return t, true
 }
-func (r *renderer) finish(res result) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.finishLocked(res)
-}
 func (r *renderer) finishLocked(res result) {
 	delete(r.running, res.task)
 	var pageErr pdf.PageError

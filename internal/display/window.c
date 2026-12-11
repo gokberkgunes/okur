@@ -267,7 +267,6 @@ static void axis_steps(void *d, struct wl_pointer *p, uint32_t axis,
                        int32_t steps) {}
 static void axis_direction(void *d, struct wl_pointer *p, uint32_t axis,
                            uint32_t direction) {}
-static void warp(void *d, struct wl_pointer *p, wl_fixed_t x, wl_fixed_t y) {}
 static const struct wl_pointer_listener pointer_events = {
     .enter = enter,
     .leave = leave,
@@ -279,8 +278,7 @@ static const struct wl_pointer_listener pointer_events = {
     .axis_stop = axis_stop,
     .axis_discrete = axis_steps,
     .axis_value120 = axis_steps,
-    .axis_relative_direction = axis_direction,
-    .warp = warp};
+    .axis_relative_direction = axis_direction};
 static void keymap(void *d, struct wl_keyboard *k, uint32_t format, int fd,
                    uint32_t n) {
   window *w = d;
@@ -411,7 +409,8 @@ static void registry(void *d, struct wl_registry *r, uint32_t name,
   BIND(fractions, wp_fractional_scale_manager_v1_interface, 1);
   BIND(shapes, wp_cursor_shape_manager_v1_interface, 1);
   BIND(decorations, zxdg_decoration_manager_v1_interface, 1);
-  // Version 10 adds keys the compositor repeats; 11 would add pointer warps.
+  // Version 10 adds keys the compositor repeats. Not 11: its pointer warps
+  // need newer headers and okur has no use for them.
   if (!w->seat && !strcmp(iface, "wl_seat")) {
     w->seat = wl_registry_bind(r, name, &wl_seat_interface, v < 10 ? v : 10);
     wl_seat_add_listener(w->seat, &seat_events, w);

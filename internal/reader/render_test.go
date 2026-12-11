@@ -393,3 +393,10 @@ func TestBigWindowCache(t *testing.T) {
 		}
 	}
 }
+
+// finish hands the renderer a result, as a worker does.
+func (r *renderer) finish(res result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finishLocked(res)
+}
