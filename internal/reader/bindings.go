@@ -18,11 +18,12 @@ import (
 // start with it, it waits only while a highlight is selected.
 type keymap struct {
 	actions  map[string]string
-	prefixes map[string]bool // first key of a sequence: true if it waits only on a highlight
+	tabs     map[string]string // [keys:tabs]: the tabs list's actions
+	prefixes map[string]bool   // first key of a sequence: true if it waits only on a highlight
 }
 
 func newKeymap(keys map[string][]string) keymap {
-	km := keymap{make(map[string]string), make(map[string]bool)}
+	km := keymap{make(map[string]string), make(map[string]string), make(map[string]bool)}
 	for action, list := range keys {
 		for _, key := range list {
 			km.actions[key] = action
@@ -36,6 +37,11 @@ func newKeymap(keys map[string][]string) keymap {
 }
 func (a *App) useConfig(c config.Config) {
 	a.cfg, a.keys = c, newKeymap(c.Keys)
+	for action, list := range c.TabKeys {
+		for _, key := range list {
+			a.keys.tabs[key] = action
+		}
+	}
 }
 
 // reload reads the config again when its file changed, so edits count at

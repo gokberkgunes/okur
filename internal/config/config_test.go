@@ -103,3 +103,26 @@ func TestHighlightSequenceSharesItsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// [keys:tabs] binds the tabs list's keys apart from [keys]: J may turn pages
+// there and move here. A key twice in it, an unknown action or a sequence
+// is an error on its line.
+func TestTabKeys(t *testing.T) {
+	c, err := Load(write(t, "[keys]\nnext_page = J\n[keys:tabs]\ndown = J Ctrl+n\nclose =\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt := strings.Join(c.TabKeys["down"], " "); fmt != "J Ctrl+n" || len(c.TabKeys["close"]) != 0 || c.TabKeys["up"] == nil || c.Keys["next_page"][0] != "J" {
+		t.Fatalf("got %+v %+v", c.TabKeys, c.Keys["next_page"])
+	}
+	for text, want := range map[string]string{
+		"[keys:tabs]\ndown = J\nup = J\n":      "bad config line 3: J",
+		"[keys:tabs]\nscroll_down = j\n":       "bad config line 2: scroll_down",
+		"[keys:tabs]\ndown = g,g\n":            "bad config line 2: g,g",
+		"[keys:tabs]\ndown = J\n[keys:menu]\n": "bad config line 3: [keys:menu]",
+	} {
+		if _, err := Load(write(t, text)); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %s", text, err, want)
+		}
+	}
+}

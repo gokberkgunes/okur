@@ -65,7 +65,8 @@ While nothing is typed,
 to
 .B 9
 show that tab at once.
-The arrows,
+.B J K
+(shift-j, shift-k), the arrows,
 .B ctrl-n ctrl-p
 or
 .B ctrl-j ctrl-k
@@ -78,6 +79,11 @@ closes it and the list stays,
 clears what is typed, then goes back;
 .B Tab
 goes back too.
+These keys are set in
+.BR [keys:tabs] ;
+a key bound there is not typed into the search.
+.B esc
+and the digits are fixed.
 Out of the list digits are counts, as
 .BR 2gg .
 .B q
@@ -577,6 +583,20 @@ so no key starts with one;
 .B Ctrl+1
 is a key of its own.
 A key may do one thing: a key bound twice is an error.
+.TP
+.B [keys:tabs]
+after
+.BR [keys] ,
+as it: the keys of the tabs list, apart from
+.BR [keys] ,
+so a key may do one thing here and another there:
+.B J
+moves down here and turns the page there.
+Actions:
+.B down up show close
+and
+.BR hide .
+One key each, no sequences.
 The config
 .B make install
 writes lists every action with its keys.

@@ -11,10 +11,11 @@ import (
 // The tabs list finds as it is typed into, as fzf does: the letters typed
 // must come in a tab's file name in order, not side by side; case is smart,
 // as in search. The tabs that match come tightest first, the letters found
-// marked. The arrows, Ctrl+n and Ctrl+p, Ctrl+j and Ctrl+k move; Return
-// shows the tab, Delete closes it, Tab hides the list. Escape clears what
-// is typed and then hides the list, and while nothing is typed 1 to 9 show
-// that tab at once.
+// marked. Its keys are its own, [keys:tabs]: by default J, K, the arrows,
+// Ctrl+n and Ctrl+p, Ctrl+j and Ctrl+k move; Return shows the tab, Delete
+// closes it, Tab hides the list. A key bound there is not typed. Escape
+// clears what is typed and then hides the list, and while nothing is typed
+// 1 to 9 show that tab at once: those two are fixed.
 
 // found is a tab the query matches: its place in tabList, its name, and the
 // byte offsets in the name of the letters matched.
@@ -93,17 +94,8 @@ func (a *App) tabsKey(e display.Event) {
 	ctrl := e.Mods&1 != 0
 	n := a.entries()
 	action := ""
-	switch keyName(e) {
-	case "Down", "Ctrl+n", "Ctrl+j":
-		action = "down"
-	case "Up", "Ctrl+p", "Ctrl+k":
-		action = "up"
-	case "Return":
-		action = "show"
-	case "Delete":
-		action = "close"
-	case "Tab":
-		action = "hide"
+	if name := keyName(e); name != "" {
+		action = a.keys.tabs[name]
 	}
 	switch {
 	case e.Key == 0xff1b && p.query != "":

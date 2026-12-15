@@ -171,9 +171,11 @@ func TestTabsList(t *testing.T) {
 		t.Fatalf("bl2, Return: tab %d", s.at)
 	}
 	key(tab)
+	key('J') // [keys:tabs]: J moves down, K up, not typed
+	key('K')
 	key(up)
 	if a := s.tabs[s.at]; a.panel.query != "" || a.panel.at != 0 {
-		t.Fatalf("Up: query %q, at %d", a.panel.query, a.panel.at)
+		t.Fatalf("J K Up: query %q, at %d", a.panel.query, a.panel.at)
 	}
 	key(del) // armanini, not the one shown
 	if got := names(s); len(got) != 3 || got[0] != "beal2006.pdf" || s.at != 0 || s.tabs[0].panel.kind != tabsPanel {

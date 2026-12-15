@@ -35,6 +35,7 @@ type Config struct {
 	DarkPaper   uint32              // a dark page's paper
 	DarkInk     uint32              // a dark page's text
 	Keys        map[string][]string // each action's keys
+	TabKeys     map[string][]string // each tabs list action's keys, [keys:tabs]
 }
 
 // Actions are the actions [keys] can bind, in doc/okur.conf's order.
@@ -47,6 +48,10 @@ var Actions = []string{
 	"delete_highlight", "undo", "edit_note", "cycle_color",
 	"tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "toggle_tabs", "detach_tab",
 }
+
+// TabActions are the actions [keys:tabs] binds in the tabs list. A key
+// bound there is not typed into the list's search.
+var TabActions = []string{"down", "up", "show", "close", "hide"}
 
 // Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
 // workers gave most of the gain of 4 at two thirds of the CPU per tile
@@ -70,6 +75,9 @@ func Default() Config {
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "undo": {"u", "Ctrl+z"}, "edit_note": {"e"}, "cycle_color": {"c"},
 			"tab_1": {"Ctrl+1"}, "tab_2": {"Ctrl+2"}, "tab_3": {"Ctrl+3"}, "tab_4": {"Ctrl+4"}, "tab_5": {"Ctrl+5"}, "toggle_tabs": {"Tab"}, "detach_tab": {"Ctrl+D"},
+		}, TabKeys: map[string][]string{
+			"down": {"J", "Down", "Ctrl+n", "Ctrl+j"}, "up": {"K", "Up", "Ctrl+p", "Ctrl+k"},
+			"show": {"Return"}, "close": {"Delete"}, "hide": {"Tab"},
 		}}
 }
 
@@ -98,8 +106,9 @@ func Load(path string) (Config, error) {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	n, inKeys := 0, false
-	lines := map[string]int{} // the line that set each action's keys
+	n, section := 0, ""          // "", [keys] or [keys:tabs]
+	lines := map[string]int{}    // the line that set each action's keys
+	tabLines := map[string]int{} // the same in [keys:tabs]
 	bad := func(what string) error { return fmt.Errorf("bad config line %d: %s", n, what) }
 	for sc.Scan() {
 		n++
@@ -107,8 +116,8 @@ func Load(path string) (Config, error) {
 		switch {
 		case line == "" || strings.HasPrefix(line, "#"):
 			continue
-		case line == "[keys]":
-			inKeys = true
+		case line == "[keys]" || line == "[keys:tabs]":
+			section = line
 			continue
 		case strings.HasPrefix(line, "["):
 			return c, bad(line)
@@ -123,17 +132,22 @@ func Load(path string) (Config, error) {
 		if !ok {
 			return c, bad(k)
 		}
-		if inKeys {
-			if !slices.Contains(Actions, k) || lines[k] != 0 {
+		if section != "" {
+			actions, binds, set := Actions, c.Keys, lines
+			if section == "[keys:tabs]" {
+				actions, binds, set = TabActions, c.TabKeys, tabLines
+			}
+			if !slices.Contains(actions, k) || set[k] != 0 {
 				return c, bad(k)
 			}
 			keys := strings.Fields(v)
 			for _, key := range keys {
-				if !validKey(key) {
+				// The tabs list takes single keys: no sequences.
+				if !validKey(key) || section == "[keys:tabs]" && strings.Contains(key, ",") {
 					return c, bad(key)
 				}
 			}
-			c.Keys[k], lines[k] = keys, n
+			binds[k], set[k] = keys, n
 			continue
 		}
 		switch k {
@@ -190,7 +204,10 @@ func Load(path string) (Config, error) {
 	if err := sc.Err(); err != nil {
 		return c, err
 	}
-	return c, clash(c.Keys, lines)
+	if err := clash(Actions, c.Keys, lines); err != nil {
+		return c, err
+	}
+	return c, clash(TabActions, c.TabKeys, tabLines)
 }
 
 // hex reads a color as #rrggbb.
@@ -241,12 +258,12 @@ func validKey(key string) bool {
 // sequence: the first key would always wait for the second. Only
 // delete_highlight's sequences may share one, as they wait only while a
 // highlight is selected. It blames the file line that made the clash.
-func clash(keys map[string][]string, lines map[string]int) error {
+func clash(actions []string, keys map[string][]string, lines map[string]int) error {
 	type owner struct {
 		action string
 		line   int
 	}
-	order := slices.Clone(Actions) // defaults the file leaves alone, then its lines
+	order := slices.Clone(actions) // defaults the file leaves alone, then its lines
 	slices.SortStableFunc(order, func(a, b string) int { return lines[a] - lines[b] })
 	bound := map[string]owner{}
 	for _, action := range order {
