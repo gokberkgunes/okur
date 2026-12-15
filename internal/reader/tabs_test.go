@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"path/filepath"
 	"testing"
 
 	"okur/internal/config"
@@ -8,10 +9,11 @@ import (
 	"okur/internal/pdf"
 )
 
-func newTabs(names ...string) *session {
+func newTabs(t *testing.T, names ...string) *session {
 	s := &session{cfg: config.Default(), press: -1, bar: 20, w: 300}
+	dir := t.TempDir() // closing a tab saves its place
 	for _, n := range names {
-		a := newApp([]pdf.Size{{W: 600, H: 800}}, Store{}, Record{}, s.cfg)
+		a := newApp([]pdf.Size{{W: 600, H: 800}}, Store{file: filepath.Join(dir, n+".json")}, Record{}, s.cfg)
 		a.path, a.stop, a.ready = "/papers/"+n, func() {}, false
 		s.tabs = append(s.tabs, a)
 	}
@@ -28,7 +30,7 @@ func names(s *session) (n []string) {
 // Ctrl+2 shows the second tab, a click on the bar shows that tab, a middle
 // click closes it, and q closes the tab shown.
 func TestTabs(t *testing.T) {
-	s := newTabs("a.pdf", "b.pdf", "c.pdf")
+	s := newTabs(t, "a.pdf", "b.pdf", "c.pdf")
 	for _, a := range s.tabs {
 		a.ready = true // drawn once: it takes keys
 		a.l.rebuild(300, 400, 1, 0, 0)
@@ -58,7 +60,7 @@ func TestTabs(t *testing.T) {
 
 // Clicks below the bar reach the tab shown, moved up by the bar's height.
 func TestTabBarShiftsClicks(t *testing.T) {
-	s := newTabs("a.pdf", "b.pdf")
+	s := newTabs(t, "a.pdf", "b.pdf")
 	a := s.tabs[0]
 	a.ready = true
 	a.l.rebuild(300, 400, 1, 0, 0)
