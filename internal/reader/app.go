@@ -140,6 +140,11 @@ type App struct {
 	placeKnown               bool        // saved and seen are set
 	saveTimer                *time.Timer // wakes the loop to save the place
 	font                     *font.Font
+	path                     string   // the document's absolute path, the tab's name
+	file                     *os.File // the document, for workers started later
+	stop                     func()   // stops the workers
+	tab                      int      // tab_N was pressed: N, for the window to show that tab
+	detach                   bool     // detach_tab was pressed
 }
 
 func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {
@@ -156,54 +161,6 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 	}
 	a.rotation = (a.rotation%4 + 4) % 4
 	return a
-}
-
-// Run shows the document. client is its first worker; open starts more. cfg
-// was read from cfgPath, which Run reads again when it changes; f is its
-// font.
-func Run(win *display.Window, client *pdf.Client, open func() (*pdf.Client, error), store Store, record Record, cfg config.Config, cfgPath string, f *font.Font) error {
-	a := newApp(client.Pages, store, record, cfg)
-	a.win = win
-	a.cfgPath = cfgPath
-	if info, err := os.Stat(cfgPath); err == nil {
-		a.cfgSeen = info.ModTime()
-	}
-	a.font = f // a new config may change it: Run closes the last
-	defer func() { a.font.Close() }()
-	defer a.render.start(client, func() (worker, error) { return open() }, cfg.Workers, win.Wake)()
-	defer func() {
-		if a.saveTimer != nil {
-			a.saveTimer.Stop() // no wake after the window is gone
-		}
-	}()
-	for !a.quit {
-		events, open, err := win.Poll()
-		if err != nil {
-			return err
-		}
-		if !open {
-			break
-		}
-		a.collect()
-		for _, e := range events {
-			a.handle(e)
-		}
-		if a.dirty {
-			pixels, w, h, d := win.Pixels()
-			if pixels != nil {
-				a.draw(canvas{pixels, w, h}, d)
-				win.Present()
-				a.dirty = a.refresh
-				a.refresh = false
-			}
-		}
-		a.savePlace(time.Now(), win.Wake)
-	}
-	if a.ready {
-		_, err := store.Save(a.l.place(a.zoom), nil)
-		return err
-	}
-	return nil
 }
 
 // saveDelay is how long the view stays put before its place is saved.

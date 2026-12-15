@@ -3,6 +3,7 @@
 okur \- read papers, a blend of zathura and sioyek
 .SH SYNOPSIS
 .B okur
+.RB [ \-\-new ]
 .I FILE.pdf
 .SH DESCRIPTION
 .B okur
@@ -29,6 +30,35 @@ The PDF itself is never written.
 A PDF with a password asks for it in a black box in the window;
 .B esc
 quits.
+.SH TABS
+With
+.B tabs = true
+(the default) a PDF opened while okur runs joins its window as a tab, and
+the new okur ends.
+Opening a PDF already in a tab shows that tab.
+Once there are two tabs, a line at the top names them:
+.IR "1 paper.pdf" ,
+.IR "2 other.pdf" ,
+the one shown in reverse.
+Each tab keeps its own place, zoom, search and workers.
+.PP
+.B ctrl-1
+to
+.B ctrl-5
+show the first five tabs; a click on a name shows its tab.
+.B q
+closes the tab shown, and the window with the last tab.
+A middle click on a name closes that tab.
+.B ctrl-D
+(ctrl-shift-d), or dragging a name down out of the bar, moves the tab to a
+window of its own, at the same place.
+.PP
+.B \-\-new
+opens a window of its own, as a detached tab does.
+The okur that takes new PDFs is the first one opened on the Wayland
+display; once it closes, the next okur started takes them.
+It listens on
+.IR $XDG_RUNTIME_DIR/okur-$WAYLAND_DISPLAY.sock .
 .SH KEYS
 The defaults; the config changes them (see
 .BR FILES ).
@@ -202,7 +232,12 @@ status line on or off.
 fullscreen.
 .TP
 .B q
-quit.
+quit; with tabs, close the tab shown (see
+.BR TABS ).
+.TP
+.B ctrl-1 ... ctrl-5 ctrl-D
+show a tab, detach the tab shown (see
+.BR TABS ).
 .SH MOUSE
 .TP
 .B drag
@@ -415,6 +450,13 @@ Counts at the next start.
 .B dark_mode = false
 pages start dark.
 .TP
+.B tabs = true
+a PDF opened while okur runs joins its window as a tab (see
+.BR TABS ).
+.BR false :
+each PDF gets a window of its own.
+Counts at the next start.
+.TP
 .B font = monospace:size=11
 the font of the status line, lists and notes, as fontconfig names fonts:
 a family, then
@@ -478,7 +520,9 @@ in front.
 is g twice.
 Digits are counts, as in
 .BR 12G ,
-so no key starts with one.
+so no key starts with one;
+.B Ctrl+1
+is a key of its own.
 A key may do one thing: a key bound twice is an error.
 The config
 .B make install

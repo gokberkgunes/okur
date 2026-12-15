@@ -22,6 +22,7 @@ type Config struct {
 	Workers    int                 // processes rendering pages at once, 1 to 4
 	Font       string              // the status line's font, for fontconfig: monospace:size=11
 	DarkMode   bool                // pages start dark
+	Tabs       bool                // documents opened later join the open window as tabs
 	Highlights []uint32            // highlight colors, which c cycles through
 	Selection  uint32              // the selection's color
 	Search     uint32              // search matches' color
@@ -41,13 +42,14 @@ var Actions = []string{
 	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "undo", "edit_note", "cycle_color",
+	"tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "detach_tab",
 }
 
 // Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
 // workers gave most of the gain of 4 at two thirds of the CPU per tile
 // (make speed).
 func Default() Config {
-	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11",
+	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11", Tabs: true,
 		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80, MarkColor: 0xe8664f,
 		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
@@ -64,6 +66,7 @@ func Default() Config {
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "undo": {"u", "Ctrl+z"}, "edit_note": {"e"}, "cycle_color": {"c"},
+			"tab_1": {"Ctrl+1"}, "tab_2": {"Ctrl+2"}, "tab_3": {"Ctrl+3"}, "tab_4": {"Ctrl+4"}, "tab_5": {"Ctrl+5"}, "detach_tab": {"Ctrl+D"},
 		}}
 }
 
@@ -131,11 +134,11 @@ func Load(path string) (Config, error) {
 			continue
 		}
 		switch k {
-		case "statusbar", "dark_mode":
+		case "statusbar", "dark_mode", "tabs":
 			if v != "true" && v != "false" {
 				return c, bad(k)
 			}
-			*map[string]*bool{"statusbar": &c.StatusBar, "dark_mode": &c.DarkMode}[k] = v == "true"
+			*map[string]*bool{"statusbar": &c.StatusBar, "dark_mode": &c.DarkMode, "tabs": &c.Tabs}[k] = v == "true"
 		case "highlight_colors":
 			c.Highlights = nil
 			for _, f := range strings.Fields(v) {

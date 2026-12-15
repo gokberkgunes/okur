@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -53,6 +54,8 @@ type Window struct {
 	native *C.window
 	pipe   [2]int
 	events []Event
+	mu     sync.Mutex // Wake may come from another goroutine after Close
+	closed bool
 }
 
 var active *Window // Wayland dispatch and callbacks run on the UI thread.
@@ -87,8 +90,17 @@ func Open(title string) (*Window, error) {
 	active = w
 	return w, nil
 }
-func (w *Window) Wake() { syscall.Write(w.pipe[1], []byte{1}) }
+func (w *Window) Wake() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.closed {
+		syscall.Write(w.pipe[1], []byte{1})
+	}
+}
 func (w *Window) Close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = true
 	active = nil
 	C.window_close(w.native)
 	for _, fd := range w.pipe {
@@ -164,3 +176,10 @@ func (w *Window) Select(text string) bool {
 func (w *Window) Cursor(shape int) { C.window_cursor(w.native, C.int(shape)) }
 
 func (w *Window) ToggleFullscreen() { C.window_toggle_fullscreen(w.native) }
+
+// Title names the window, as the compositor shows it.
+func (w *Window) Title(title string) {
+	t := C.CString(title)
+	defer C.free(unsafe.Pointer(t))
+	C.window_title(w.native, t)
+}

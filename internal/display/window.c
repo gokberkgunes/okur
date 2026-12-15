@@ -741,6 +741,9 @@ uint32_t *window_pixels(window *w, int *width, int *height, int *scale) {
     }
   return NULL;
 }
+void window_title(window *w, const char *title) {
+  xdg_toplevel_set_title(w->top, title);
+}
 void window_toggle_fullscreen(window *w) {
   if (w->fullscreen)
     xdg_toplevel_unset_fullscreen(w->top);

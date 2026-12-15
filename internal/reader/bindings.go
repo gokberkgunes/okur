@@ -270,6 +270,10 @@ func (a *App) normalKey(e display.Event) {
 		if text := a.selectedText(); text != "" && a.win.Copy(text) {
 			a.msg = "Copied"
 		}
+	case "tab_1", "tab_2", "tab_3", "tab_4", "tab_5":
+		a.tab = int(action[4] - '0')
+	case "detach_tab":
+		a.detach = true
 	case "":
 		return
 	default:
