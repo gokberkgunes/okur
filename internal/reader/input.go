@@ -269,6 +269,10 @@ func (a *App) setView(zoom float64, rotation int, x, y float64) {
 	a.l.anchor(i, p, x, y)
 }
 func (a *App) key(e display.Event) {
+	if a.panel.kind == tabsPanel {
+		a.tabsKey(e)
+		return
+	}
 	k := e.Key
 	if k == 0xff1b {
 		a.backOut()

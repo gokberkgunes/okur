@@ -235,6 +235,8 @@ func (a *App) normalKey(e display.Event) {
 		a.openPanel(bookmarkPanel)
 	case "toggle_highlights":
 		a.openPanel(highlightPanel)
+	case "toggle_tabs":
+		a.openPanel(tabsPanel)
 	case "toggle_bookmarks":
 		a.openPanel(bookmarkPanel)
 	case "next_mark":

@@ -8,9 +8,10 @@ import (
 	"okur/internal/font"
 )
 
-// Three lists, each in a box in the middle of the window: the outline, as
+// Four lists, each in a box in the middle of the window: the outline, as
 // zathura's index; the marks, as neovim's quickfix list, which ' and b both
-// open; and the highlights, gh as in sioyek. In the marks and highlights
+// open; the highlights, gh as in sioyek; and the tabs, T, where a digit
+// shows its tab at once. In the marks and highlights
 // lists the page shows the entry under the cursor as the cursor moves; the
 // box takes at most half the window, so the entry's line, a quarter down,
 // shows above it. Keys move through any list as they move through pages: j
@@ -26,6 +27,7 @@ const (
 	outlinePanel
 	bookmarkPanel
 	highlightPanel
+	tabsPanel
 )
 
 type panel struct {
@@ -33,6 +35,7 @@ type panel struct {
 	at, top int   // the entry the cursor is on; the first entry shown
 	from    Place // where the marks list was opened
 	widths  widths
+	query   string // typed into the tabs list, to find a tab
 }
 
 // widths are the open panel's widest entries, measured once for so many
@@ -42,6 +45,7 @@ type widths struct {
 	n, line             int
 	f                   *font.Font
 	outlined            bool
+	query               string
 	content, sign, page int
 }
 
@@ -52,6 +56,7 @@ type row struct {
 	color      uint32
 	level      int
 	page       string
+	marks      []int // byte offsets in text of letters found, marked
 }
 
 // follows reports whether the open panel is a list whose page follows its
@@ -71,6 +76,8 @@ func (a *App) entries() int {
 		return len(a.record.Bookmarks)
 	case highlightPanel:
 		return len(a.highlights())
+	case tabsPanel:
+		return len(a.tabsFound())
 	}
 	return 0
 }
@@ -110,6 +117,16 @@ func (a *App) rows(from, to int) []row {
 			}
 			rows = append(rows, row{sign: "■", color: 0xff000000 | a.highlightColor(h.Mark), text: text, page: page})
 		}
+	case tabsPanel:
+		for _, f := range a.tabsFound()[from:to] {
+			t := a.tabList[f.tab]
+			number := fmt.Sprintf("%d  ", f.tab+1)
+			r := row{text: number + f.name, page: fmt.Sprintf("%d/%d", t.page, t.pages)}
+			for _, m := range f.marks {
+				r.marks = append(r.marks, len(number)+m)
+			}
+			rows = append(rows, r)
+		}
 	}
 	return rows
 }
@@ -130,6 +147,8 @@ func (a *App) openPanel(kind int) {
 		a.panel.at = max(0, a.bookmarkAt())
 	case highlightPanel:
 		a.panel.at = max(0, a.highlightAt())
+	case tabsPanel:
+		a.panel.at = a.tabAt
 	}
 }
 
@@ -167,9 +186,14 @@ func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 	pad, gap, zero := 2*u.pad, u.f.Width("  "), u.f.Width("0")
 	b := listBox{pad: pad}
 	n := a.entries()
-	if m := &a.panel.widths; m.n != n || m.line != u.line || m.f != u.f || m.outlined != a.outlined {
-		*m = widths{n: n, line: u.line, f: u.f, outlined: a.outlined}
-		rows := a.rows(0, n)
+	if m := &a.panel.widths; m.n != n || m.line != u.line || m.f != u.f || m.outlined != a.outlined || m.query != a.panel.query {
+		*m = widths{n: n, line: u.line, f: u.f, outlined: a.outlined, query: a.panel.query}
+		// The tabs list is measured whole, so the box keeps its width as
+		// typing finds fewer tabs.
+		query := a.panel.query
+		a.panel.query = ""
+		rows := a.rows(0, a.entries())
+		a.panel.query = query
 		for _, r := range rows {
 			m.sign, m.page = max(m.sign, u.f.Width(r.sign)), max(m.page, u.f.Width(r.page))
 		}
@@ -195,11 +219,15 @@ func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 	if a.follows() {
 		room = ch / 2
 	}
-	b.fit = max(1, (room-2*pad+u.step-u.line)/u.step-1)
+	head := 1 // the title's row
+	if title == "" {
+		head = 0
+	}
+	b.fit = max(1, (room-2*pad+u.step-u.line)/u.step-head)
 	shown := min(n, b.fit)
-	b.h = (1+shown)*u.step - (u.step - u.line) + 2*pad
+	b.h = (head+shown)*u.step - (u.step - u.line) + 2*pad
 	b.x, b.y = max(0, (cw-b.w)/2), max(0, (ch-b.h)/2)
-	b.first = b.y + pad + u.step
+	b.first = b.y + pad + head*u.step
 	return b
 }
 
@@ -218,6 +246,10 @@ func (a *App) panelTitle() string {
 		return fmt.Sprint("MARKS ", n)
 	case a.panel.kind == highlightPanel && n == 0:
 		return "HIGHLIGHTS    none yet: select text and press H"
+	case a.panel.kind == tabsPanel && a.panel.query != "":
+		return withCursor(a.panel.query, len([]rune(a.panel.query)))
+	case a.panel.kind == tabsPanel:
+		return "" // the tabs list has a head only while something is typed
 	case a.panel.kind == highlightPanel:
 		gone := 0
 		for _, h := range a.highlights() {
@@ -271,6 +303,9 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 	case "toggle_highlights":
 		a.openPanel(highlightPanel)
 		return
+	case "toggle_tabs":
+		a.openPanel(tabsPanel)
+		return
 	case "mark_load":
 		if p.kind == bookmarkPanel { // '' goes back, as in lf
 			a.backOut()
@@ -288,6 +323,11 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 				a.selectedID = hs[p.at].ID
 				a.changeMark('d')
 			}
+		case tabsPanel:
+			if fs := a.tabsFound(); p.at < len(fs) {
+				a.closing = fs[p.at].tab + 1 // the window closes it
+			}
+			return
 		}
 	case "quit":
 		a.backOut()
@@ -331,6 +371,12 @@ func (a *App) openEntry() {
 		a.jump(e.Page, e.X, e.Y)
 		a.l.pan = pan
 		a.l.clamp()
+	case tabsPanel:
+		fs := a.tabsFound()
+		if a.panel.at >= len(fs) {
+			return
+		}
+		a.tab = fs[a.panel.at].tab + 1 // the window shows it
 	case bookmarkPanel, highlightPanel:
 		if a.panel.at < a.entries() && !a.show(a.panel.at) {
 			return // the list stays, to remove it
@@ -374,7 +420,7 @@ func (a *App) panelPointer(e display.Event) {
 		if e.Y < float64(b.first-lead) || i >= a.entries() {
 			return
 		}
-		if a.panel.kind == outlinePanel {
+		if a.panel.kind == outlinePanel || a.panel.kind == tabsPanel {
 			a.panel.at = i
 			a.openEntry()
 		} else if i != a.panel.at {
@@ -405,7 +451,9 @@ func (a *App) paintPanel(c canvas, u ui) {
 	bar, text, mark := 0xff000000|a.cfg.Bar, 0xff000000|a.cfg.Text, 0xff000000|a.cfg.MarkColor
 	c.rect(b.x, b.y, b.w, b.h, bar)
 	x, right, gap, lead := b.x+b.pad, b.x+b.w-b.pad, u.f.Width("  "), (u.step-u.line)/2
-	c.text(u, clip(u, title, right-x), x, b.first-u.step, text)
+	if title != "" {
+		c.text(u, clip(u, title, right-x), x, b.first-u.step, text)
+	}
 	for i, r := range a.rows(p.top, p.top+b.fit) {
 		i += p.top
 		y := b.first + (i-p.top)*u.step
@@ -424,7 +472,7 @@ func (a *App) paintPanel(c canvas, u ui) {
 			continue
 		}
 		indent, page := min(r.level, 8)*gap, u.f.Width(r.page)
-		c.text(u, clip(u, r.text, right-x-indent-page-gap), x+indent, y, color)
+		c.marked(u, clip(u, r.text, right-x-indent-page-gap), x+indent, y, color, mark, r.marks)
 		c.text(u, r.page, right-page, y, color)
 	}
 }

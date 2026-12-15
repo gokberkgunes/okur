@@ -45,7 +45,7 @@ var Actions = []string{
 	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
 	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
 	"delete_highlight", "undo", "edit_note", "cycle_color",
-	"tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "detach_tab",
+	"tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "toggle_tabs", "detach_tab",
 }
 
 // Default settings. doc/okur.conf must say the same. On a 4-core laptop, 2
@@ -63,13 +63,13 @@ func Default() Config {
 			"back": {"Ctrl+o", "Ctrl+Left", "BackSpace"}, "forward": {"Ctrl+i", "Ctrl+Right", "Shift+BackSpace"},
 			"zoom_in": {"=", "+"}, "zoom_out": {"-"}, "zoom_percent": {},
 			"fit_width": {"s"}, "fit_page": {"a"}, "rotate": {"R"},
-			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"Tab", "t"},
+			"toggle_statusbar": {"B", "Ctrl+b", "Ctrl+n"}, "toggle_fullscreen": {"F11"}, "toggle_dark_mode": {"Ctrl+r"}, "toggle_outline": {"t"},
 			"mark_save": {"m"}, "mark_load": {"`", "'"},
 			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "toggle_highlights": {"g,h"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
 			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
 			"delete_highlight": {"d,h", "Delete"}, "undo": {"u", "Ctrl+z"}, "edit_note": {"e"}, "cycle_color": {"c"},
-			"tab_1": {"Ctrl+1"}, "tab_2": {"Ctrl+2"}, "tab_3": {"Ctrl+3"}, "tab_4": {"Ctrl+4"}, "tab_5": {"Ctrl+5"}, "detach_tab": {"Ctrl+D"},
+			"tab_1": {"Ctrl+1"}, "tab_2": {"Ctrl+2"}, "tab_3": {"Ctrl+3"}, "tab_4": {"Ctrl+4"}, "tab_5": {"Ctrl+5"}, "toggle_tabs": {"Tab"}, "detach_tab": {"Ctrl+D"},
 		}}
 }
 

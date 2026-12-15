@@ -54,6 +54,32 @@ Each tab keeps its own place, zoom, search and workers.
 to
 .B ctrl-5
 show the first five tabs; a click on a name shows its tab.
+.B Tab
+lists the tabs in the box in the middle, as the marks list: each tab's
+number, file and page, the cursor on the tab shown.
+Typing finds a tab as fzf does: the letters typed must come in its file's
+name in order, not side by side, and are marked there; the tightest
+matches come first, and a capital matches case.
+While nothing is typed,
+.B 1
+to
+.B 9
+show that tab at once.
+The arrows,
+.B ctrl-n ctrl-p
+or
+.B ctrl-j ctrl-k
+move,
+.B enter
+or a click shows the tab under the cursor,
+.B delete
+closes it and the list stays,
+.B esc
+clears what is typed, then goes back;
+.B Tab
+goes back too.
+Out of the list digits are counts, as
+.BR 2gg .
 .B q
 closes the tab shown, and the window with the last tab.
 A middle click on a name closes that tab.
@@ -117,7 +143,7 @@ fit width, fit the page.
 .B R
 rotate.
 .TP
-.B Tab t
+.B t
 the outline in a box in the middle of the window, as zathura's index, the
 cursor on the section in view:
 .B j k
@@ -128,7 +154,7 @@ a screen,
 to the ends,
 .B enter
 or a click jumps there.
-.B Tab
+.B t
 or
 .B esc
 or a click outside closes it.

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -122,5 +123,101 @@ func TestBarsShiftClicks(t *testing.T) {
 	s.handle(display.Event{Kind: display.Motion, X: 50, Y: 2})
 	if a.my != 100 || !s.onBar {
 		t.Fatal("the tab bar's motion reached the page")
+	}
+}
+
+// Tab lists the tabs: a digit shows its tab at once, Down and Return show
+// the next, Delete closes the one under the cursor, the shown one too, and
+// the list stays open. Letters find a tab, fuzzily.
+func TestTabsList(t *testing.T) {
+	s := newTabs(t, config.Default(), "armanini2005.pdf", "beal2006.pdf", "baladron2019.pdf", "dewey1990.pdf")
+	key := func(k rune) {
+		e := display.Event{Kind: display.Key, Key: int(k), Y: 100}
+		if k < 0xff00 {
+			e.Text = k
+		}
+		s.handle(e)
+	}
+	const tab, down, up, enter, del, esc = 0xff09, 0xff54, 0xff52, 0xff0d, 0xffff, 0xff1b
+	key(tab)
+	if s.tabs[0].panel.kind != tabsPanel || len(s.tabs[0].tabList) != 4 {
+		t.Fatal("Tab opened no tabs list")
+	}
+	key('3')
+	if s.at != 2 || s.tabs[0].panel.kind != noPanel {
+		t.Fatalf("3 in the list: tab %d", s.at)
+	}
+	key(tab)
+	key(down)
+	key(enter)
+	if s.at != 3 {
+		t.Fatalf("Down, Return from tab 3: tab %d", s.at)
+	}
+	// b, l: baladron2019 (b a l) and beal2006 (b e a l) match, baladron
+	// tighter; 2 is typed now, and beal2006 (b e a l 2) is the tighter.
+	key(tab)
+	key('b')
+	key('l')
+	a := s.tabs[3]
+	if fs := a.tabsFound(); len(fs) != 2 || fs[0].name != "baladron2019.pdf" || fs[1].name != "beal2006.pdf" {
+		t.Fatalf("bl found %+v", fs)
+	}
+	key('2')
+	if s.at != 3 || a.panel.query != "bl2" {
+		t.Fatalf("2 after letters: tab %d, query %q", s.at, a.panel.query)
+	}
+	key(enter)
+	if s.at != 1 {
+		t.Fatalf("bl2, Return: tab %d", s.at)
+	}
+	key(tab)
+	key(up)
+	if a := s.tabs[s.at]; a.panel.query != "" || a.panel.at != 0 {
+		t.Fatalf("Up: query %q, at %d", a.panel.query, a.panel.at)
+	}
+	key(del) // armanini, not the one shown
+	if got := names(s); len(got) != 3 || got[0] != "beal2006.pdf" || s.at != 0 || s.tabs[0].panel.kind != tabsPanel {
+		t.Fatalf("Delete on armanini: tabs %v, at %d", got, s.at)
+	}
+	key(del) // beal, the one shown: the list moves to the next shown
+	if got := names(s); len(got) != 2 || s.tabs[s.at].panel.kind != tabsPanel {
+		t.Fatalf("Delete on the tab shown: tabs %v, at %d", got, s.at)
+	}
+	a = s.tabs[s.at]
+	key('d')
+	if a.panel.query != "d" || len(a.tabsFound()) != 2 {
+		t.Fatalf("d typed: query %q", a.panel.query)
+	}
+	key(esc)
+	if a.panel.kind != tabsPanel || a.panel.query != "" {
+		t.Fatal("Esc did not clear what was typed first")
+	}
+	key(esc)
+	if a.panel.kind != noPanel || len(s.tabs) != 2 {
+		t.Fatal("Esc did not close the list")
+	}
+	key('2') // a count again, out of the list
+	if a.digits != "2" {
+		t.Fatalf("2 out of the list: digits %q", a.digits)
+	}
+}
+
+func TestFuzzy(t *testing.T) {
+	for _, c := range []struct {
+		query, name string
+		marks       []int
+		ok          bool
+	}{
+		{"", "a.pdf", nil, true},
+		{"bl", "beal2006.pdf", []int{0, 3}, true},
+		{"BL", "beal2006.pdf", nil, false},    // a capital matches case
+		{"al", "a-al.pdf", []int{2, 3}, true}, // the tightest run
+		{"ğı", "Ğağı.pdf", []int{3, 5}, true}, // Ğ is two bytes
+		{"xyz", "beal.pdf", nil, false},
+	} {
+		marks, _, ok := fuzzy(c.query, c.name)
+		if ok != c.ok || fmt.Sprint(marks) != fmt.Sprint(c.marks) {
+			t.Errorf("%q in %q: %v %v", c.query, c.name, marks, ok)
+		}
 	}
 }

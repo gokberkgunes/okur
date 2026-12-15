@@ -153,13 +153,28 @@ func (c canvas) scaled(t pdf.Tile, pix []uint32, scale float64, ox, oy int, clip
 // text writes s in the UI font, its line's top at y, and returns where it
 // ends.
 func (c canvas) text(u ui, s string, x, y int, color uint32) int {
+	return c.marked(u, s, x, y, color, color, nil)
+}
+
+// marked writes s as text does, the letters at the byte offsets marks in
+// mark.
+func (c canvas) marked(u ui, s string, x, y int, color, mark uint32, marks []int) int {
 	pen, base := x*64, y+u.f.Ascent()
-	for _, r := range s {
+	for i, r := range s {
 		if (pen+32)>>6 >= c.w {
 			break
 		}
 		g := u.f.Glyph(r)
-		c.glyph(g, (pen+32)>>6+g.Left, base-g.Top, color)
+		ink := color
+		if len(marks) > 0 && marks[0] <= i {
+			if marks[0] == i {
+				ink = mark
+			}
+			for len(marks) > 0 && marks[0] <= i {
+				marks = marks[1:]
+			}
+		}
+		c.glyph(g, (pen+32)>>6+g.Left, base-g.Top, ink)
 		pen += g.Advance
 	}
 	return (pen + 32) >> 6

@@ -24,9 +24,9 @@ func TestOutlinePanel(t *testing.T) {
 	a := outlineApp()
 	a.l.scroll = a.l.tops[1] + 200 // in Methods
 	key := func(k int) { a.handle(typed(k, 0)) }
-	key(0xff09)
+	key('t')
 	if a.panel.kind != outlinePanel || a.panel.at != 1 {
-		t.Fatalf("Tab opened %+v", a.panel)
+		t.Fatalf("t opened %+v", a.panel)
 	}
 	c := canvas{make([]uint32, 600*400), 600, 400}
 	a.draw(c, 1)
@@ -50,16 +50,16 @@ func TestOutlinePanel(t *testing.T) {
 		t.Fatal("Escape left the panel open")
 	}
 	// A click opens the entry under it.
-	key(0xff09)
+	key('t')
 	b, u := a.box(), a.ui()
 	a.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: float64(b.x + b.pad), Y: float64(b.first + u.step + u.line/2)})
 	if a.panel.kind != noPanel || a.l.scroll != a.l.tops[1]+100 {
 		t.Fatalf("click: panel %+v, scroll %v", a.panel, a.l.scroll)
 	}
-	key(0xff09)
-	key(0xff09)
+	key('t')
+	key('t')
 	if a.panel.kind != noPanel {
-		t.Fatal("Tab did not close the outline")
+		t.Fatal("t did not close the outline")
 	}
 }
 

@@ -349,6 +349,7 @@ func (s *session) handle(e display.Event) {
 	case display.Motion, display.Press, display.Release, display.Key:
 		e.Y -= float64(f.top)
 	}
+	s.list(a)
 	a.handle(e)
 	if a.font != s.font || a.cfgSeen != s.cfgSeen {
 		// The config was read again: every tab takes it, and the font.
@@ -364,6 +365,23 @@ func (s *session) handle(e display.Event) {
 	case a.detach:
 		a.detach = false
 		s.detach(s.at)
+	case a.closing > 0:
+		// d in the tabs list: closing the tab shown takes the list to the
+		// tab shown next.
+		i, at, query := a.closing-1, a.panel.at, a.panel.query
+		a.closing = 0
+		if i >= len(s.tabs) {
+			break
+		}
+		shown := i == s.at
+		s.closeTab(i)
+		if shown && len(s.tabs) > 0 {
+			b := s.tabs[s.at]
+			s.list(b)
+			b.openPanel(tabsPanel)
+			b.panel.query = query
+			b.panel.at = max(0, min(at, b.entries()-1))
+		}
 	case a.tab > 0:
 		if a.tab <= len(s.tabs) {
 			s.show(a.tab - 1)
@@ -372,8 +390,21 @@ func (s *session) handle(e display.Event) {
 	}
 }
 
+// list gives a the tabs, for its tabs list.
+func (s *session) list(a *App) {
+	a.tabList, a.tabAt = a.tabList[:0], s.at
+	for _, t := range s.tabs {
+		page := 1
+		if t.ready {
+			page = t.l.pageAt(0) + 1
+		}
+		a.tabList = append(a.tabList, tabInfo{t.path, page, len(t.l.sizes)})
+	}
+}
+
 // draw paints the tab shown, its status line and the tabs' names.
 func (s *session) draw(c canvas, dpi float64) {
+	s.list(s.tabs[s.at])
 	var names []string
 	most := 0 // pages of the longest document, which sets the page's width
 	for _, t := range s.tabs {

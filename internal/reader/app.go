@@ -145,6 +145,15 @@ type App struct {
 	stop                     func()   // stops the workers
 	tab                      int      // tab_N was pressed: N, for the window to show that tab
 	detach                   bool     // detach_tab was pressed
+	closing                  int      // the tabs list closes tab N: N
+	tabList                  []tabInfo
+	tabAt                    int // the tab shown, in tabList
+}
+
+// tabInfo is a tab as the tabs list shows it.
+type tabInfo struct {
+	path        string
+	page, pages int
 }
 
 func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {
