@@ -106,6 +106,7 @@ type session struct {
 	w       int  // the window's width, last frame
 	press   int  // the tab the left button went down on, or -1
 	onBar   bool // the pointer is on a bar
+	done    bool // Q: close every tab and the window
 }
 
 // Run shows d, then each document that comes from paths in a tab of its
@@ -162,11 +163,11 @@ func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cf
 			}
 		}
 		for _, e := range events {
-			if len(s.tabs) > 0 {
+			if len(s.tabs) > 0 && !s.done {
 				s.handle(e)
 			}
 		}
-		if len(s.tabs) == 0 {
+		if len(s.tabs) == 0 || s.done {
 			break
 		}
 		if a := s.tabs[s.at]; a.dirty {
@@ -360,6 +361,8 @@ func (s *session) handle(e display.Event) {
 		}
 	}
 	switch {
+	case a.quitAll:
+		s.done = true // Run closes every tab, each saving its place
 	case a.quit:
 		s.closeTab(s.at)
 	case a.detach:

@@ -42,7 +42,7 @@ func TestMissingIsDefault(t *testing.T) {
 func TestLoad(t *testing.T) {
 	c, err := Load(write(t, "# hi\nstatusbar = false\nscroll_step=64\nzoom_step = '10'\nworkers = 4\ndark_mode = true\n"+
 		"highlight_colors = #ffffff #00FF00\ndark_text = '#a0b0c0'\n\n[keys]\n"+
-		"# mine\nzoom_in = = + Ctrl+Up\nquit = \"Q\"\nrotate =\nscroll_down = j o\n"))
+		"# mine\nzoom_in = = + Ctrl+Up\nquit = \"x\"\nrotate =\nscroll_down = j o\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestLoad(t *testing.T) {
 	want.StatusBar, want.ScrollStep, want.ZoomStep, want.Workers = false, 64, 10, 4
 	want.DarkMode, want.Highlights, want.DarkInk = true, []uint32{0xffffff, 0x00ff00}, 0xa0b0c0
 	want.Keys["zoom_in"] = []string{"=", "+", "Ctrl+Up"}
-	want.Keys["quit"] = []string{"Q"}
+	want.Keys["quit"] = []string{"x"}
 	want.Keys["rotate"] = []string{}
 	want.Keys["scroll_down"] = []string{"j", "o"}
 	if !reflect.DeepEqual(c, want) {

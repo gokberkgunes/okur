@@ -69,6 +69,15 @@ func TestTabs(t *testing.T) {
 	}
 }
 
+// Q quits every tab: the window's loop ends and closes them all.
+func TestQuitAll(t *testing.T) {
+	s := newTabs(t, config.Default(), "a.pdf", "b.pdf", "c.pdf")
+	s.handle(display.Event{Kind: display.Key, Key: 'Q', Text: 'Q', Y: 100})
+	if !s.done || len(s.tabs) != 3 {
+		t.Fatalf("Q: done %v, %d tabs", s.done, len(s.tabs))
+	}
+}
+
 // The bars go where the config puts them. By default the names sit at the
 // right end of the status line, at the bottom, as dwl's bar; on a line of
 // their own they are at the window's edge, the status line inside.

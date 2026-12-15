@@ -85,6 +85,7 @@ type App struct {
 	zoom                     float64
 	rotation                 int
 	ready, dirty, quit       bool
+	quitAll                  bool // Q: close every tab and the window
 	refresh                  bool // draw once more: the frame drawn changed what to show
 	cache                    cache
 	render                   *renderer

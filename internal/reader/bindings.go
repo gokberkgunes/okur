@@ -164,6 +164,10 @@ func (a *App) normalKey(e display.Event) {
 	if (key == "BackSpace" || key == "Ctrl+z") && numbered {
 		action = "zoom_percent"
 	}
+	if action == "quit_all" {
+		a.quitAll = true
+		return
+	}
 	if a.panel.kind != noPanel {
 		a.panelAction(action, count, numbered)
 		return

@@ -44,7 +44,7 @@ var Actions = []string{
 	"previous_page", "next_page", "first_page", "last_page", "numbered_page", "back", "forward",
 	"zoom_in", "zoom_out", "zoom_percent", "fit_width", "fit_page", "rotate", "toggle_statusbar", "toggle_fullscreen", "toggle_dark_mode", "toggle_outline",
 	"mark_save", "mark_load", "next_mark", "previous_mark", "toggle_bookmarks", "toggle_highlights",
-	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit",
+	"find_forward", "find_backward", "next_match", "previous_match", "highlight", "copy", "quit", "quit_all",
 	"delete_highlight", "undo", "edit_note", "cycle_color",
 	"tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "toggle_tabs", "detach_tab",
 }
@@ -72,7 +72,7 @@ func Default() Config {
 			"mark_save": {"m"}, "mark_load": {"`", "'"},
 			"next_mark": {"]"}, "previous_mark": {"["}, "toggle_bookmarks": {"b"}, "toggle_highlights": {"g,h"},
 			"find_forward": {"/"}, "find_backward": {"?"}, "next_match": {"n"}, "previous_match": {"N"},
-			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q", "Q"},
+			"highlight": {"H"}, "copy": {"Ctrl+c"}, "quit": {"q"}, "quit_all": {"Q"},
 			"delete_highlight": {"d,h", "Delete"}, "undo": {"u", "Ctrl+z"}, "edit_note": {"e"}, "cycle_color": {"c"},
 			"tab_1": {"Ctrl+1"}, "tab_2": {"Ctrl+2"}, "tab_3": {"Ctrl+3"}, "tab_4": {"Ctrl+4"}, "tab_5": {"Ctrl+5"}, "toggle_tabs": {"Tab"}, "detach_tab": {"Ctrl+D"},
 		}, TabKeys: map[string][]string{
