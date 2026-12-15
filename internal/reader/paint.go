@@ -12,9 +12,12 @@ import (
 // from it, in screen pixels: a line of text, a row of a list, and the space
 // around text in bars and boxes.
 type ui struct {
-	f               *font.Font
-	line, step, pad int
+	f                    *font.Font
+	line, step, pad, bar int
 }
+
+// barPad is the room above and below the text of a bar, in screen pixels.
+const barPad = 2
 
 func (a *App) ui() ui { return a.uiAt(a.l.dpi) }
 
@@ -34,7 +37,7 @@ func (a *App) uiAt(dpi float64) ui {
 
 func measures(f *font.Font) ui {
 	line := f.Height()
-	return ui{f, line, line + line/5, max(2, line/4)}
+	return ui{f, line, line + line/5, max(2, line/4), line + 2*barPad}
 }
 
 type canvas struct {

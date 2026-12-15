@@ -70,7 +70,7 @@ func TestSearchWaitsForEarlierPages(t *testing.T) {
 	a.query = "flow"
 	a.find(1)
 	// Page 1 is not indexed: a hit on page 2 cannot be the next one yet.
-	if !a.found.waiting || a.found.status(true) != "SEARCHING" {
+	if !a.found.waiting || a.found.status(true) != "searching" {
 		t.Fatal("did not wait for pages 1 and 2")
 	}
 	a.indexGlyphs(1, glyphs(pages[1]))
@@ -81,11 +81,11 @@ func TestSearchWaitsForEarlierPages(t *testing.T) {
 	if p, i := a.current(); p != 1 || i != 0 || a.found.waiting || !a.found.show {
 		t.Fatal("first hit", p, i)
 	}
-	if s := a.found.status(true); s != "MATCH 1 OF 3+" {
+	if s := a.found.status(true); s != "match 1 of 3+" {
 		t.Fatal(s)
 	}
 	a.indexGlyphs(3, glyphs(pages[3]))
-	if s := a.found.status(false); s != "MATCH 1 OF 4" {
+	if s := a.found.status(false); s != "match 1 of 4" {
 		t.Fatal(s)
 	}
 	var got []string
@@ -119,7 +119,7 @@ func TestSmartCase(t *testing.T) {
 			t.Fatalf("%q %d: page %d, %d hits", c.query, c.dir, a.found.page, a.found.total)
 		}
 	}
-	if a.found.status(false) != "NO MATCH" {
+	if a.found.status(false) != "no match" {
 		t.Fatal(a.found.status(false))
 	}
 }

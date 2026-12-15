@@ -16,22 +16,25 @@ import (
 
 // Config holds all settings. Colors are 0xRRGGBB.
 type Config struct {
-	StatusBar  bool                // the status line shows when okur starts
-	ScrollStep int                 // screen pixels h, j, k and l move
-	ZoomStep   int                 // percent + and - zoom
-	Workers    int                 // processes rendering pages at once, 1 to 4
-	Font       string              // the status line's font, for fontconfig: monospace:size=11
-	DarkMode   bool                // pages start dark
-	Tabs       bool                // documents opened later join the open window as tabs
-	Highlights []uint32            // highlight colors, which c cycles through
-	Selection  uint32              // the selection's color
-	Search     uint32              // search matches' color
-	MarkColor  uint32              // a marked line's underline and sign
-	Background uint32              // around the pages
-	Bar, Text  uint32              // the status line and notes, and their text
-	DarkPaper  uint32              // a dark page's paper
-	DarkInk    uint32              // a dark page's text
-	Keys       map[string][]string // each action's keys
+	StatusBar   bool                // the status line shows when okur starts
+	StatusTop   bool                // the status line is at the top, not the bottom
+	TabBar      string              // where the tab names go: status (its right end), top or bottom
+	ScrollStep  int                 // screen pixels h, j, k and l move
+	ZoomStep    int                 // percent + and - zoom
+	Workers     int                 // processes rendering pages at once, 1 to 4
+	Font        string              // the status line's font, for fontconfig: monospace:size=11
+	DarkMode    bool                // pages start dark
+	Tabs        bool                // documents opened later join the open window as tabs
+	Highlights  []uint32            // highlight colors, which c cycles through
+	Selection   uint32              // the selection's color
+	Search      uint32              // search matches' color
+	MarkColor   uint32              // a marked line's underline and sign
+	Background  uint32              // around the pages
+	Bar, Text   uint32              // the status line and notes, and their text
+	TabSelected uint32              // the tab shown, among the tabs' names
+	DarkPaper   uint32              // a dark page's paper
+	DarkInk     uint32              // a dark page's text
+	Keys        map[string][]string // each action's keys
 }
 
 // Actions are the actions [keys] can bind, in doc/okur.conf's order.
@@ -49,9 +52,9 @@ var Actions = []string{
 // workers gave most of the gain of 4 at two thirds of the CPU per tile
 // (make speed).
 func Default() Config {
-	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11", Tabs: true,
+	return Config{StatusBar: true, ScrollStep: 128, ZoomStep: 20, Workers: 2, Font: "monospace:size=11", Tabs: true, TabBar: "status",
 		Highlights: []uint32{0xffe555, 0xaaffbf, 0xffaacc}, Selection: 0x8ec6ff, Search: 0xffcc80, MarkColor: 0xe8664f,
-		Background: 0x303536, Bar: 0x242929, Text: 0xf1f1ef, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
+		Background: 0x303536, Bar: 0x000000, Text: 0xf1f1ef, TabSelected: 0x4a5253, DarkPaper: 0x1e1f21, DarkInk: 0xdcdad5, Keys: map[string][]string{
 			"pan_left": {"h", "Left"}, "pan_right": {"l", "Right"}, "scroll_up": {"k"}, "scroll_down": {"j"},
 			"screen_up": {"Ctrl+u", "PageUp"}, "screen_down": {"d", "Ctrl+d", "PageDown"},
 			"half_up": {"Shift+Space"}, "half_down": {"Space"},
@@ -139,6 +142,16 @@ func Load(path string) (Config, error) {
 				return c, bad(k)
 			}
 			*map[string]*bool{"statusbar": &c.StatusBar, "dark_mode": &c.DarkMode, "tabs": &c.Tabs}[k] = v == "true"
+		case "statusbar_position":
+			if v != "top" && v != "bottom" {
+				return c, bad(k)
+			}
+			c.StatusTop = v == "top"
+		case "tabbar":
+			if v != "status" && v != "top" && v != "bottom" {
+				return c, bad(k)
+			}
+			c.TabBar = v
 		case "highlight_colors":
 			c.Highlights = nil
 			for _, f := range strings.Fields(v) {
@@ -151,13 +164,13 @@ func Load(path string) (Config, error) {
 			if len(c.Highlights) == 0 {
 				return c, bad(k)
 			}
-		case "selection_color", "search_color", "mark_color", "background", "statusbar_background", "statusbar_text", "dark_background", "dark_text":
+		case "selection_color", "search_color", "mark_color", "background", "statusbar_background", "statusbar_text", "selected_tab", "dark_background", "dark_text":
 			color, ok := hex(v)
 			if !ok {
 				return c, bad(k)
 			}
 			*map[string]*uint32{"selection_color": &c.Selection, "search_color": &c.Search, "mark_color": &c.MarkColor, "background": &c.Background,
-				"statusbar_background": &c.Bar, "statusbar_text": &c.Text, "dark_background": &c.DarkPaper, "dark_text": &c.DarkInk}[k] = color
+				"statusbar_background": &c.Bar, "statusbar_text": &c.Text, "selected_tab": &c.TabSelected, "dark_background": &c.DarkPaper, "dark_text": &c.DarkInk}[k] = color
 		case "font":
 			if v == "" {
 				return c, bad(k)

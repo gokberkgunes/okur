@@ -344,15 +344,15 @@ func (a *App) paintHits(c canvas, l *layout, page int) {
 func (f *finder) status(indexing bool) string {
 	switch {
 	case f.waiting:
-		return "SEARCHING"
+		return "searching"
 	case f.page < 0:
-		return "NO MATCH"
+		return "no match"
 	}
 	at := f.at + 1
 	for _, h := range f.hits[:f.page] {
 		at += len(h)
 	}
-	s := fmt.Sprintf("MATCH %d OF %d", at, f.total)
+	s := fmt.Sprintf("match %d of %d", at, f.total)
 	if indexing {
 		s += "+"
 	}

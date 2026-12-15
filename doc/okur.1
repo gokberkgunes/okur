@@ -36,10 +36,18 @@ With
 (the default) a PDF opened while okur runs joins its window as a tab, and
 the new okur ends.
 Opening a PDF already in a tab shows that tab.
-Once there are two tabs, a line at the top names them:
-.IR "1 paper.pdf" ,
-.IR "2 other.pdf" ,
-the one shown in reverse.
+Once there are two tabs, their names show at the right end of the status
+line, as in dwl's bar:
+.IR "1 paper" ,
+.IR "2 other" ,
+without
+.I .pdf
+and cut at 20 letters,
+the one shown on
+.BR selected_tab ,
+split by | lines.
+.B tabbar
+can give them a line of their own instead, at the top or the bottom.
 Each tab keeps its own place, zoom, search and workers.
 .PP
 .B ctrl-1
@@ -51,7 +59,8 @@ closes the tab shown, and the window with the last tab.
 A middle click on a name closes that tab.
 .B ctrl-D
 (ctrl-shift-d), or dragging a name down out of the bar, moves the tab to a
-window of its own, at the same place.
+window of its own, at the same place: drag it more than a bar's height
+away from its bar, or out of the window.
 .PP
 .B \-\-new
 opens a window of its own, as a detached tab does.
@@ -325,7 +334,7 @@ shows the note.
 After the pages in view are drawn, okur reads the text of every page in
 the background, as sioyek does.
 A search then finds every match at once: the status line counts them,
-.IR "MATCH 3 OF 41" ,
+.IR "match 3 of 41" ,
 and every match on screen is tinted.
 The current one is the selection, so
 .B H
@@ -430,7 +439,11 @@ with the path it was read at, for new versions.
 Settings:
 .TP
 .B statusbar = true
-the status line: page, zoom, messages.
+the status line: the page and a | line, then what is typed or what
+happened.
+.TP
+.B statusbar_position = bottom
+.BR bottom " or " top .
 .TP
 .B scroll_step = 128
 how far
@@ -456,6 +469,17 @@ a PDF opened while okur runs joins its window as a tab (see
 .BR false :
 each PDF gets a window of its own.
 Counts at the next start.
+.TP
+.B tabbar = status
+where the tabs' names show:
+.B status
+at the right end of the status line, hidden with it by
+.BR B ;
+.B top
+or
+.B bottom
+on a line of their own at that edge of the window, outside the status
+line if it is there too.
 .TP
 .B font = monospace:size=11
 the font of the status line, lists and notes, as fontconfig names fonts:
@@ -490,10 +514,13 @@ a marked line's underline and sign.
 .B background = #303536
 around the pages.
 .TP
-.B statusbar_background = #242929
+.B statusbar_background = #000000
 .TQ
 .B statusbar_text = #f1f1ef
 the status line, and notes on the page.
+.TP
+.B selected_tab = #4a5253
+the tab shown, among the tabs' names.
 .TP
 .B dark_background = #1e1f21
 .TQ

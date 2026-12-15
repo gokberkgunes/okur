@@ -44,7 +44,7 @@ func TestSpeed(t *testing.T) {
 
 const frame = time.Second / 60 // a vsync every 16.7 ms
 
-// The window: 1056x1066 with a 21-pixel status line, at scale 1.
+// The window: 1056x1066 with a 22-pixel status line, at scale 1.
 const speedW, speedH = 1056, 1066
 
 // timing adds up the work of all workers.

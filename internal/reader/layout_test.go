@@ -15,11 +15,12 @@ func TestFractionalScale(t *testing.T) {
 	if a.l.scale != 1.5 || a.l.tops[1] != 800*1.5+18 {
 		t.Fatalf("scale %v, second page at %v", a.l.scale, a.l.tops[1])
 	}
-	// The status line is a line of the font at 1.5 times its size, padded.
+	// The status line is a line of the font at 1.5 times its size, two
+	// pixels above and below.
 	bar := 0xff000000 | config.Default().Bar
 	u := a.ui()
-	h := u.line + 2*u.pad
-	if u.line < 20 || c.pix[(600-h)*900+899] != bar || c.pix[(600-h-1)*900+899] == bar {
+	h := u.bar
+	if u.line < 20 || h != u.line+4 || c.pix[(600-h)*900+899] != bar || c.pix[(600-h-1)*900+899] == bar {
 		t.Fatalf("status line %d high, its text %d", h, u.line)
 	}
 	a.handle(display.Event{Kind: display.Key, Key: 'j', Text: 'j'})

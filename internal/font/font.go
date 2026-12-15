@@ -104,10 +104,28 @@ func (f *Font) open(file string, index int) (C.FT_Face, error) {
 	return face, nil
 }
 
+// tallest are the characters that reach highest and lowest: capitals with
+// accents, descenders, brackets.
+const tallest = "ÇĞİÖŞÜÁÂÅbdfhklgjpqy|()[]{}_"
+
+// measure finds how far the font's glyphs reach above and below the
+// baseline, so that a line holds its text with no room to spare. The face's
+// own ascender and descender leave a few pixels empty: 21 pixels a line
+// against 18 for Noto Sans Mono at 11 points. A face that has none of these
+// characters keeps its ascender and descender.
 func (f *Font) measure() {
 	var a, d C.int
 	C.font_metrics(f.faces[0], &a, &d)
-	f.ascent, f.descent = int(a), int(d)
+	top, bottom := 0, 0
+	for _, r := range tallest {
+		if g, ok := render(f.faces[0], r, false); ok && g.H > 0 {
+			top, bottom = max(top, g.Top), max(bottom, g.H-g.Top)
+		}
+	}
+	if top == 0 {
+		top, bottom = int(a), int(d)
+	}
+	f.ascent, f.descent = top, bottom
 }
 
 // Scale sets the font for a screen of scale pixels to a window unit.
@@ -123,8 +141,8 @@ func (f *Font) Scale(scale float64) {
 	f.measure()
 }
 
-// Ascent is how far the font reaches above its baseline, in pixels;
-// Height, a line from top to bottom.
+// Ascent is how far the font's glyphs reach above its baseline, in pixels;
+// Height, a line of them from top to bottom.
 func (f *Font) Ascent() int { return f.ascent }
 func (f *Font) Height() int { return f.ascent + f.descent }
 

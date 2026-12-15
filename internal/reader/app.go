@@ -291,15 +291,15 @@ func (a *App) restore(p Place) {
 	a.l.anchor(page, pdf.Point{X: float32(p.X), Y: float32(p.Y)}, float64(a.l.width)/2, 0)
 }
 
-// draw paints a frame of c.w × c.h pixels, dpi pixels to a window unit. The
-// UI font and bars scale by whole pixels: ui.
-func (a *App) draw(c canvas, dpi float64) {
+// draw paints a window of c.w × c.h pixels, dpi pixels to a window unit,
+// with its status line and no tabs.
+func (a *App) draw(c canvas, dpi float64) { drawFrame(c, dpi, a, nil, 0, len(a.l.sizes)) }
+
+// drawPages paints the pages, and the box or preview over them, on c, the
+// window less its bars. The UI font scales by whole pixels: ui.
+func (a *App) drawPages(c canvas, dpi float64) {
 	u := a.uiAt(dpi)
-	bar := u.line + 2*u.pad
-	if a.hideStatus && !a.editing && !a.editingNote {
-		bar = 0
-	}
-	h := max(1, c.h-bar)
+	h := c.h
 	if !a.ready || a.l.width != c.w || a.l.height != h || a.l.dpi != dpi {
 		p := a.record.Place
 		if a.ready {
@@ -332,13 +332,13 @@ func (a *App) draw(c canvas, dpi float64) {
 	if !a.outlined && a.panel.kind == outlinePanel {
 		a.request(outlineTask, 0)
 	}
-	body := canvas{c.pix[:c.w*h], c.w, h}
+	body := c
 	a.paintPages(body, &a.l, 0)
 	a.paintNote(body, u)
 	if a.panel.kind != noPanel {
 		a.paintPanel(body, u)
 	} else if a.preview != nil {
-		start, head := h/2, u.line+u.pad
+		start, head := h/2, u.bar
 		ph := h - start - head
 		if ph > 0 {
 			pane := canvas{c.pix[(start+head)*c.w : c.w*h], c.w, ph}
@@ -352,39 +352,9 @@ func (a *App) draw(c canvas, dpi float64) {
 			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, y)
 			a.paintPages(pane, &l, 1)
 			c.rect(0, start, c.w, head, 0xff000000|a.cfg.Bar)
-			c.text(u, fmt.Sprintf("REFERENCE  %d   ESC TO CLOSE", dest+1), 2*u.pad, start+u.pad/2, 0xff000000|a.cfg.Text)
+			c.text(u, fmt.Sprintf("reference: page %d, esc closes", dest+1), 2*u.pad, start+barPad, 0xff000000|a.cfg.Text)
 		}
 	}
-	page := a.l.pageAt(0)
-	status := fmt.Sprintf("%d / %d    %d%%", page+1, len(a.l.sizes), int(math.Round(a.l.scale/dpi*100)))
-	switch {
-	case a.editingNote:
-		status += "    NOTE: " + withCursor(a.note, a.at)
-	case a.editing:
-		if a.reverseQuery {
-			status += "    ?" + withCursor(a.query, a.at)
-		} else {
-			status += "    /" + withCursor(a.query, a.at)
-		}
-	case a.prefix != "":
-		status += "    " + a.digits + a.prefix
-	case a.hover != nil && a.hover.Page < 0 && !a.dragging:
-		status += "    " + a.hover.URI
-	case a.msg != "":
-		status += "    " + a.msg
-	case a.follows():
-		status += "    j k move, Return jumps, d removes, Esc goes back"
-	case a.panel.kind == outlinePanel:
-		status += "    j k move, Return jumps, Esc closes"
-	case a.found.query != "":
-		status += "    " + a.found.status(a.index.left > 0)
-	case a.digits != "":
-		status += "    GO TO " + a.digits
-	case a.zoom == 0:
-		status += "    FIT WIDTH"
-	}
-	c.rect(0, h, c.w, c.h-h, 0xff000000|a.cfg.Bar)
-	c.text(u, status, 2*u.pad, h+u.pad, 0xff000000|a.cfg.Text)
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
 	for i := first; i <= last; i++ {
@@ -556,4 +526,35 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		a.paintNoteMarks(c, l, i, px)
 		a.paintBookmarks(c, l, i, px, u)
 	}
+}
+
+// status is what the status line says after the page: what is typed or
+// what happened last, or "".
+func (a *App) status() string {
+	more := ""
+	switch {
+	case a.editingNote:
+		more = "note: " + withCursor(a.note, a.at)
+	case a.editing:
+		if a.reverseQuery {
+			more = "?" + withCursor(a.query, a.at)
+		} else {
+			more = "/" + withCursor(a.query, a.at)
+		}
+	case a.prefix != "":
+		more = a.digits + a.prefix
+	case a.hover != nil && a.hover.Page < 0 && !a.dragging:
+		more = a.hover.URI
+	case a.msg != "":
+		more = a.msg
+	case a.follows():
+		more = "j k move, Return jumps, d removes, Esc goes back"
+	case a.panel.kind == outlinePanel:
+		more = "j k move, Return jumps, Esc closes"
+	case a.found.query != "":
+		more = a.found.status(a.index.left > 0)
+	case a.digits != "":
+		more = "go to " + a.digits
+	}
+	return more
 }

@@ -3,6 +3,7 @@ package reader
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,9 +102,10 @@ type session struct {
 	cfgPath string
 	cfgSeen time.Time
 	font    *font.Font
-	bar, w  int  // the tab bar's height, 0 when hidden, and the window's width, last frame
+	bars    bars // where the last frame put the pages and the tab names
+	w       int  // the window's width, last frame
 	press   int  // the tab the left button went down on, or -1
-	onBar   bool // the pointer is on the tab bar
+	onBar   bool // the pointer is on a bar
 }
 
 // Run shows d, then each document that comes from paths in a tab of its
@@ -294,32 +296,31 @@ func (s *session) detach(i int) {
 	s.closeTab(i)
 }
 
-// tabAt is the tab under x on the tab bar.
-func (s *session) tabAt(x float64) int {
-	return max(0, min(len(s.tabs)-1, int(x)*len(s.tabs)/max(1, s.w)))
-}
-
-// handle takes the tab bar's clicks and gives the rest to the tab shown, its
-// positions below the bar.
+// handle takes clicks on the bars and gives the rest to the tab shown, its
+// positions from the top of its pages.
 func (s *session) handle(e display.Event) {
 	a := s.tabs[s.at]
-	bar := float64(s.bar)
+	f := s.bars
+	onPages := e.Y >= float64(f.top) && e.Y < float64(f.bottom)
 	switch e.Kind {
 	case display.Press:
-		if e.Y < bar && !a.dragging {
-			switch i := s.tabAt(e.X); e.Key {
-			case display.LeftButton:
+		if !onPages && !a.dragging {
+			switch i := f.tabAt(e.X, e.Y); {
+			case i < 0:
+			case e.Key == display.LeftButton:
 				s.press = i
 				s.show(i)
-			case display.MiddleButton:
+			case e.Key == display.MiddleButton:
 				s.closeTab(i)
 			}
 			return
 		}
 	case display.Release:
 		if s.press >= 0 && e.Key == display.LeftButton {
-			// A tab dragged out of the bar goes to a window of its own.
-			if e.Y > 2*bar || e.Y < 0 || e.X < 0 || e.X >= float64(s.w) {
+			// A tab dragged out of its bar, over a bar's height away or out
+			// of the window, goes to a window of its own.
+			mid := float64(f.tabY) + float64(f.bar)/2
+			if math.Abs(e.Y-mid) > 1.5*float64(f.bar) || e.X < 0 || e.X >= float64(s.w) {
 				s.detach(s.press)
 			}
 			s.press = -1
@@ -329,7 +330,7 @@ func (s *session) handle(e display.Event) {
 		if s.press >= 0 {
 			return
 		}
-		if e.Y < bar && !a.dragging {
+		if !onPages && !a.dragging {
 			if !s.onBar {
 				s.onBar = true
 				a.hover = nil
@@ -346,7 +347,7 @@ func (s *session) handle(e display.Event) {
 	}
 	switch e.Kind {
 	case display.Motion, display.Press, display.Release, display.Key:
-		e.Y -= bar
+		e.Y -= float64(f.top)
 	}
 	a.handle(e)
 	if a.font != s.font || a.cfgSeen != s.cfgSeen {
@@ -371,30 +372,13 @@ func (s *session) handle(e display.Event) {
 	}
 }
 
-// draw paints the tab shown, and above it the tab bar when there are two
-// tabs or more.
+// draw paints the tab shown, its status line and the tabs' names.
 func (s *session) draw(c canvas, dpi float64) {
-	a := s.tabs[s.at]
-	u := a.uiAt(dpi)
-	s.bar, s.w = 0, c.w
-	if len(s.tabs) > 1 && c.h > 4*(u.line+2*u.pad) {
-		s.bar = u.line + 2*u.pad
+	var names []string
+	most := 0 // pages of the longest document, which sets the page's width
+	for _, t := range s.tabs {
+		names = append(names, t.path)
+		most = max(most, len(t.l.sizes))
 	}
-	a.draw(canvas{c.pix[s.bar*c.w:], c.w, c.h - s.bar}, dpi)
-	if s.bar == 0 {
-		return
-	}
-	u = a.uiAt(dpi) // a new config may have changed the font
-	top := canvas{c.pix[:s.bar*c.w], c.w, s.bar}
-	n := len(s.tabs)
-	for i, t := range s.tabs {
-		x0, x1 := i*c.w/n, (i+1)*c.w/n
-		bg, fg := a.cfg.Bar, a.cfg.Text
-		if i == s.at {
-			bg, fg = fg, bg
-		}
-		top.rect(x0, 0, x1-x0, s.bar, 0xff000000|bg)
-		name := clip(u, fmt.Sprintf("%d %s", i+1, filepath.Base(t.path)), x1-x0-4*u.pad)
-		top.text(u, name, x0+2*u.pad, u.pad, 0xff000000|fg)
-	}
+	s.bars, s.w = drawFrame(c, dpi, s.tabs[s.at], names, s.at, most), c.w
 }
