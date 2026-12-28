@@ -430,8 +430,7 @@ func (a *App) drawPages(c canvas, dpi float64) {
 		ph := h - start - head
 		if ph > 0 {
 			pane := canvas{c.pix[(start+head)*c.w : c.w*h], c.w, ph}
-			l := layout{sizes: a.l.sizes}
-			l.rebuild(c.w, ph, dpi, a.zoom, a.rotation)
+			l := a.l.pane(ph)
 			dest := int(a.preview.Page)
 			y := 12.0
 			if a.previewAbove {

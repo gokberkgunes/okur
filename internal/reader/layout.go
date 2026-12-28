@@ -30,11 +30,24 @@ func (l *layout) rebuild(w, h int, dpi, zoom float64, rotation int) {
 		l.scale = max(1, float64(w)-math.Round(24*dpi)) / pw
 	}
 	l.scale = max(0.001, min(32, l.scale))
-	l.tops = make([]float64, len(l.sizes)+1)
+	if n := len(l.sizes) + 1; cap(l.tops) < n {
+		l.tops = make([]float64, n)
+	} else {
+		l.tops = l.tops[:n]
+	}
+	l.tops[0] = 0
 	for i := range l.sizes {
 		_, h := l.dimensions(i)
 		l.tops[i+1] = l.tops[i] + math.Ceil(h*l.scale) + math.Round(12*dpi)
 	}
+}
+
+// pane is the layout for a pane of another height in the same window, to be
+// placed on its own. It shares l's offsets: use it before l is rebuilt, which
+// writes over them, and never rebuild it.
+func (l layout) pane(height int) layout {
+	l.height, l.pan, l.scroll = height, 0, 0
+	return l
 }
 func (l *layout) origin(page int) (float64, float64) {
 	w, _ := l.dimensions(page)
