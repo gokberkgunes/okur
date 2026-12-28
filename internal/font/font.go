@@ -95,11 +95,12 @@ func (f *Font) open(file string, index int) (C.FT_Face, error) {
 		C.free(data)
 		return nil, fmt.Errorf("font %q: cannot read %s", f.name, file)
 	}
-	f.data = append(f.data, data)
 	if C.font_size(face, C.double(f.px*f.scale)) != 0 {
-		C.FT_Done_Face(face)
+		C.FT_Done_Face(face) // before the bytes it reads
+		C.free(data)
 		return nil, fmt.Errorf("font %q: %s has no size %g", f.name, file, f.px*f.scale)
 	}
+	f.data = append(f.data, data)
 	f.opened[key] = face
 	return face, nil
 }

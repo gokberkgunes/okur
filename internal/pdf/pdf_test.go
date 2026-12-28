@@ -134,7 +134,7 @@ func testPDF(t *testing.T, annots ...string) *os.File {
 
 // writePDF writes objs as objects 1 on, object 1 the catalog, and opens the
 // file.
-func writePDF(t *testing.T, objs []string) *os.File {
+func writePDF(t testing.TB, objs []string) *os.File {
 	t.Helper()
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")

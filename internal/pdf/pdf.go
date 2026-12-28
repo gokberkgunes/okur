@@ -234,6 +234,9 @@ func Worker() error {
 	if err = binary.Write(out, le, sizes); err != nil {
 		return err
 	}
+	// Every tile is drawn into the same bytes: pdf_tile clears them first, and
+	// out has taken them before the next request is read.
+	pixels := make([]byte, 4*MaxTileWidth*TileHeight)
 	for {
 		if err = out.Flush(); err != nil {
 			return err
@@ -252,7 +255,7 @@ func Worker() error {
 			if !q.Tile.valid() {
 				return errors.New("invalid tile request")
 			}
-			data := make([]byte, 4*q.W*q.H)
+			data := pixels[:4*q.W*q.H]
 			rc := C.pdf_tile(C.int(q.Page), C.float(q.Scale), C.int(q.Rotation), C.int(q.X), C.int(q.Y), C.int(q.W), C.int(q.H), C.int(q.Dark), C.uint(q.Ink), C.uint(q.Paper), (*C.uchar)(unsafe.Pointer(&data[0])))
 			if rc < 0 {
 				err = status(out, nativeError())
