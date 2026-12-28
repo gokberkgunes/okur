@@ -126,12 +126,37 @@ func (a *App) unselect() {
 	a.editingNote = false
 	a.selection = nil
 }
+
+// pointed is what a frame shows that depends on where the pointer is: the
+// status line, which may name a link's address, and the highlight whose note
+// is open.
+func (a *App) pointed() (string, *Mark) {
+	m, note := a.shownNote()
+	if note == "" {
+		m = nil
+	}
+	return a.status(), m
+}
+
+// handle takes an event. All but the pointer's moves have a frame drawn; a
+// move does only if it changes what is shown.
 func (a *App) handle(e display.Event) {
-	a.dirty = true
 	if !a.ready {
+		a.dirty = true
 		return
 	}
-	defer a.pointAt()
+	if e.Kind == display.Motion || e.Kind == display.Leave {
+		status, note := a.pointed()
+		defer func() {
+			a.pointAt()
+			if s, n := a.pointed(); s != status || n != note {
+				a.dirty = true
+			}
+		}()
+	} else {
+		a.dirty = true
+		defer a.pointAt()
+	}
 	switch e.Kind {
 	case display.Motion, display.Press:
 		a.pointerIn = true
@@ -157,6 +182,7 @@ func (a *App) handle(e display.Event) {
 			}
 			a.moved = true
 			a.selectionTo(e.X, e.Y)
+			a.dirty = true
 		}
 	case display.Press:
 		a.mx, a.my = e.X, e.Y

@@ -196,6 +196,9 @@ func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cf
 func (s *session) add(d *Doc) (ok bool, err error) {
 	if d.client.Locked {
 		pw, ok, err := Unlock(s.win, d.client, s.cfg, s.font)
+		// It took the wakes of the other tabs' workers, which wake once until
+		// their results are collected.
+		s.win.Wake()
 		if err != nil || !ok {
 			d.Close()
 			return false, err
@@ -352,11 +355,12 @@ func (s *session) handle(e display.Event) {
 		if !onPages && !a.dragging {
 			if !s.onBar {
 				s.onBar = true
+				was := a.status()
 				a.hover = nil
 				if s.win != nil {
 					s.win.Cursor(display.Arrow)
 				}
-				a.dirty = true
+				a.dirty = a.dirty || a.status() != was // it named a link
 			}
 			return
 		}

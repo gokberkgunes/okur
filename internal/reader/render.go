@@ -149,7 +149,11 @@ func (r *renderer) takeLocked(page int32) (task, bool) {
 	r.running[t] = true
 	return t, true
 }
-func (r *renderer) finishLocked(res result) {
+
+// finishLocked keeps a result for the UI. It reports whether the UI must be
+// woken: for the first result since it collected. It takes all there are at
+// once, after it is woken, so those that follow need no wake of their own.
+func (r *renderer) finishLocked(res result) (first bool) {
 	delete(r.running, res.task)
 	var pageErr pdf.PageError
 	if res.err != nil && !errors.As(res.err, &pageErr) {
@@ -159,11 +163,12 @@ func (r *renderer) finishLocked(res result) {
 		if r.tries[res.task] < 2 {
 			r.queue = slices.Insert(r.queue, 0, res.task)
 			r.wait.Broadcast()
-			return
+			return false
 		}
 		res.err = pdf.PageError("a worker died on this page twice: " + res.err.Error())
 	}
 	r.done = append(r.done, res)
+	return len(r.done) == 1
 }
 
 // gone ends a worker's slot. With none left, the UI hears why: err, the
@@ -204,7 +209,6 @@ func perform(src source, t task) result {
 	return res
 }
 
-// run feeds one worker until stop, or until the worker fails.
 // run gives src tasks until the renderer stops, or src dies: then it
 // returns why.
 func (r *renderer) run(src source, wake func()) error {
@@ -222,11 +226,13 @@ func (r *renderer) run(src source, wake func()) error {
 		r.mu.Unlock()
 		res := perform(src, t)
 		r.mu.Lock()
-		r.finishLocked(res)
+		first := r.finishLocked(res)
 		page = t.tile.Page
-		r.mu.Unlock()
-		wake()
-		r.mu.Lock()
+		if first {
+			r.mu.Unlock()
+			wake()
+			r.mu.Lock()
+		}
 		// Closing a worker to stop fails its task: that is no death.
 		var pageErr pdf.PageError
 		if res.err != nil && !errors.As(res.err, &pageErr) && !r.stopped {

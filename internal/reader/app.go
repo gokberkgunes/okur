@@ -277,6 +277,8 @@ func (a *App) collect() {
 			a.outline, a.outlined = r.outline, true
 			if r.err != nil {
 				a.msg = "Outline: " + r.err.Error()
+			} else if a.unseen(r.task) {
+				continue
 			}
 		case errors.As(r.err, &pageErr):
 			a.cache.add(r)
@@ -294,9 +296,20 @@ func (a *App) collect() {
 				delete(a.found.marks, page) // made without glyphs, if it failed before
 				a.indexPage(page, r.text.Search, r.text.Lines)
 			}
+			if a.unseen(r.task) {
+				continue
+			}
 		}
 		a.dirty = true
 	}
+}
+
+// unseen reports whether the last frame asked for t only ahead of need, so
+// that its result changes nothing on screen: the rest of the pages in view,
+// the pages near them, and the outline while no list is open. What changed
+// since that frame has another drawn anyway.
+func (a *App) unseen(t task) bool {
+	return a.planned[t] >= aheadPriority && a.panel.kind == noPanel
 }
 
 // pageMsg is the status line's message for a page's failure.
@@ -317,6 +330,10 @@ func (a *App) retryText(page int) {
 	a.dirty = true
 }
 func textTask(page int) task { return task{text: true, tile: pdf.Tile{Page: int32(page)}} }
+
+// aheadPriority is the first priority of work the frame does not show; what
+// it does show comes before.
+const aheadPriority = 2
 
 // request adds missing work to this frame's plan, or moves planned work
 // earlier. Lower priorities run first.
