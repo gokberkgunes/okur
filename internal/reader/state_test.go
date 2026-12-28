@@ -52,8 +52,10 @@ func TestSaveFailures(t *testing.T) {
 			if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
 				t.Fatal(err)
 			}
+			// Room for go test's own log, which this limits too, not for the
+			// record.
 			t.Cleanup(func() { syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old) })
-			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 1 << 20, Max: old.Max}); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
@@ -78,7 +80,7 @@ func TestSaveFailures(t *testing.T) {
 			var err error
 			t.Run("save", func(t *testing.T) { // its end undoes the failure
 				got, err = s.Save(Place{Page: 2}, func(r *Record) {
-					r.Highlights = []Mark{{ID: "new"}}
+					r.Highlights = []Mark{{ID: "new", Text: strings.Repeat("a", 2<<20)}}
 					c.fail(t, s)
 				})
 			})

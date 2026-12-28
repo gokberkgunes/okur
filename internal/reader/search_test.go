@@ -281,3 +281,151 @@ func (a *App) indexGlyphs(page int, gs []pdf.Glyph) {
 	text, lines := pdf.SearchLines(gs)
 	a.indexPage(page, text, lines)
 }
+
+// nextHit is the hit a search from hits[from][after] on in dir comes to, or
+// page -1 for none, looking at every page anew; ok is false if a page before
+// it is not indexed.
+func nextHit(hits [][]span, from, after, dir int) (page, at int, ok bool) {
+	n := len(hits)
+	for k := 0; k <= n; k++ {
+		p := ((from+dir*k)%n + n) % n
+		if hits[p] == nil {
+			return 0, 0, false
+		}
+		for i := range hits[p] {
+			if dir < 0 {
+				i = len(hits[p]) - 1 - i
+			}
+			if k > 0 || dir > 0 && i > after || dir < 0 && i < after {
+				return p, i, true
+			}
+		}
+	}
+	return -1, 0, true
+}
+
+// A search waiting for pages comes to the hit it would come to looking at
+// every page anew, in whatever order they come, some unreadable at first,
+// and with n and N pressed meanwhile.
+func TestWaitingSearchFindsTheNextHit(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	texts := []string{"", "", "", "x", "x x"}
+	for range 2000 {
+		n := 1 + r.Intn(7)
+		a := searchApp(make([]string, n)...)
+		a.l.scroll = a.l.tops[r.Intn(n)]
+		dir := 1 - 2*r.Intn(2)
+		started, waiting := false, false
+		check := func(what string) {
+			t.Helper()
+			f := &a.found
+			if !started || !waiting {
+				return
+			}
+			page, at, ok := nextHit(f.hits, f.from, f.after, f.dir)
+			if f.waiting == ok || ok && (f.page != page || page >= 0 && f.at != at) {
+				t.Fatalf("%s: %+v, want page %d hit %d, found %v", what, *f, page, at, ok)
+			}
+			waiting = f.waiting
+		}
+		press := func() {
+			a.query = "x"
+			if started {
+				a.next(dir)
+			} else {
+				a.find(dir)
+			}
+			started, waiting = true, true
+			check("pressed")
+		}
+		var failed []int
+		for _, p := range r.Perm(n) {
+			if r.Intn(3) == 0 {
+				press()
+				dir = 1 - 2*r.Intn(2)
+			}
+			if r.Intn(3) == 0 {
+				a.indexFailed(p)
+				failed = append(failed, p)
+			} else {
+				a.indexPage(p, texts[r.Intn(len(texts))], nil)
+			}
+			check("indexed")
+			if len(failed) > 0 && r.Intn(3) == 0 {
+				// The search goes on when the next page comes.
+				a.indexPage(failed[0], texts[r.Intn(len(texts))], nil)
+				failed = failed[1:]
+			}
+		}
+		if waiting {
+			t.Fatal("still waiting with every page indexed")
+		}
+		press()
+		press()
+	}
+}
+
+// The only hit may be on the page the search starts from, before where it
+// starts: it is come to last, around the whole document, either way.
+func TestOnlyHitOnTheFirstPage(t *testing.T) {
+	for _, dir := range []int{1, -1} {
+		a := searchApp("", "", "", "")
+		a.l.scroll = a.l.tops[1]
+		a.indexPage(1, "x", nil)
+		a.query = "x"
+		a.find(1)
+		a.next(dir)
+		for i, p := range []int{3, 0, 2} {
+			if !a.found.waiting {
+				t.Fatalf("dir %d: done with %d pages to come", dir, 3-i)
+			}
+			a.indexPage(p, "", nil)
+		}
+		if p, at := a.current(); p != 1 || at != 0 || a.found.waiting {
+			t.Fatalf("dir %d: hit %d on page %d", dir, at, p)
+		}
+	}
+}
+
+// A waiting search looks at each page once, not at all of them again as each
+// comes: it does not notice that the hits of those behind it are taken away.
+// The first page alone is looked at again, at the end.
+func TestWaitingSearchLooksOnce(t *testing.T) {
+	const n = 50
+	for _, dir := range []int{1, -1} {
+		a := searchApp(make([]string, n)...)
+		a.query = "x"
+		a.find(dir)
+		for k := range n {
+			p := (dir*k + n) % n
+			a.indexPage(p, "abc", nil)
+			if k < n-1 && (!a.found.waiting || a.found.passed != k+1) {
+				t.Fatalf("dir %d: %d pages passed after %d came", dir, a.found.passed, k+1)
+			}
+			if k > 0 {
+				a.found.hits[p] = nil
+			}
+		}
+		if a.found.waiting || a.found.page != -1 {
+			t.Fatalf("dir %d: looked at a page twice", dir)
+		}
+	}
+}
+
+// Turning forward while a backward search waits goes on after the page it
+// started from, and showing the hit does not crash.
+func TestTurnWhileWaiting(t *testing.T) {
+	a := searchApp("", "")
+	a.query = "x"
+	a.find(-1)
+	a.next(1)
+	for p, text := range []string{"x", "x"} {
+		gs := glyphs(text)
+		a.indexGlyphs(p, gs)
+		a.cache.add(result{task: textTask(p), text: pdf.Text{Glyphs: gs}})
+	}
+	a.showHit()
+	if p, at := a.current(); p != 1 || at != 0 || len(a.selection) != 1 {
+		t.Fatalf("hit %d on page %d, selection %+v", at, p, a.selection)
+	}
+}

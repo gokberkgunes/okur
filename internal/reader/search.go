@@ -48,6 +48,7 @@ type finder struct {
 	page, at      int // the current hit is hits[page][at]; page is -1 before one is found
 	from, after   int // the next hit is sought from hits[from][after] on
 	dir           int
+	passed        int            // pages from from on, in dir, known not to hold it
 	waiting       bool           // for pages between from and the next hit to be indexed
 	show          bool           // the current hit is shown once its page's glyphs are here
 	marks         map[int][]Mark // the hits as marks, by page, made when first drawn
@@ -134,8 +135,11 @@ func (a *App) indexPage(page int, text string, lines []int32) {
 	} else if a.refound {
 		a.refound, a.dirty = false, true // a highlight may be on it
 	}
-	if a.found.query != "" {
+	if f := &a.found; f.query != "" {
 		a.searchPage(page)
+		// A waiting search may have passed the page: it looks again from there.
+		n := len(f.hits)
+		f.passed = min(f.passed, (f.dir*(page-f.from)%n+n)%n)
 		a.dirty = true
 	}
 }
@@ -240,19 +244,22 @@ func (a *App) next(dir int) {
 func (a *App) seek(page, after, dir int) {
 	a.smart = nil
 	f := &a.found
-	f.from, f.after, f.dir, f.waiting = page, after, dir, true
+	f.from, f.after, f.dir, f.passed, f.waiting = page, after, dir, 0, true
 	a.settle()
 }
 
 // settle picks the hit after hits[from][after] in the search's direction,
-// wrapping around, once every page up to it is indexed.
+// wrapping around, once every page up to it is indexed. The first page comes
+// twice: from after on, and at the end whole. Pages passed are not looked at
+// again as more are indexed.
 func (a *App) settle() {
 	f := &a.found
 	if !f.waiting {
 		return
 	}
 	n := len(f.hits)
-	for k := 0; k <= n; k++ {
+	for ; f.passed <= n; f.passed++ {
+		k := f.passed
 		p := ((f.from+f.dir*k)%n + n) % n
 		h := f.hits[p]
 		if h == nil {
@@ -260,7 +267,7 @@ func (a *App) settle() {
 		}
 		lo, hi := 0, len(h)-1
 		if k == 0 && f.dir > 0 {
-			lo = f.after + 1
+			lo = min(f.after, hi) + 1 // after a turn, after may be MaxInt
 		} else if k == 0 {
 			hi = min(hi, f.after-1)
 		}
