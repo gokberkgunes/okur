@@ -51,6 +51,13 @@ func (c *cache) get(k task) (result, bool) {
 	return e.Value.(cached).result, true
 }
 func (c *cache) has(k task) bool { return c.items[k] != nil }
+func (c *cache) drop(k task) {
+	if e := c.items[k]; e != nil {
+		c.size -= e.Value.(cached).bytes
+		c.lru.Remove(e)
+		delete(c.items, k)
+	}
+}
 func (c *cache) add(r result) {
 	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + len(r.text.Search) + 128
 	for _, l := range r.text.Links {
@@ -59,18 +66,12 @@ func (c *cache) add(r result) {
 	if c.items == nil {
 		c.items = make(map[task]*list.Element)
 	}
-	if e := c.items[r.task]; e != nil {
-		c.size -= e.Value.(cached).bytes
-		c.lru.Remove(e)
-	}
+	c.drop(r.task)
 	c.items[r.task] = c.lru.PushFront(cached{r, b})
 	c.size += b
 	for c.size > max(64<<20, c.limit) {
 		e := c.lru.Back()
-		v := e.Value.(cached)
-		delete(c.items, v.result.task)
-		c.size -= v.bytes
-		c.lru.Remove(e)
+		c.drop(e.Value.(cached).result.task)
 	}
 }
 
@@ -264,8 +265,12 @@ func (a *App) collect() {
 			a.finding.place(page, r.text.Glyphs, r.err)
 		}
 		switch {
-		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
+		case r.task.index && r.err == nil:
 			a.indexPage(page, r.text.Search, r.text.Lines) // redraws only for a search
+			a.retryText(page)
+			continue
+		case r.task.index && errors.As(r.err, &pageErr):
+			a.indexFailed(page)
 			continue
 		case r.task.outline && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.outline, a.outlined = r.outline, true
@@ -274,10 +279,9 @@ func (a *App) collect() {
 			}
 		case errors.As(r.err, &pageErr):
 			a.cache.add(r)
-			a.msg = fmt.Sprintf("Page %d: %v", page+1, r.err)
-			if r.task.text {
-				a.indexPage(page, "", nil)
-			}
+			// A page whose text fails is still asked for the index, which
+			// reads it another way.
+			a.msg = pageMsg(page, r.err)
 		case r.err != nil:
 			if a.workerErr == nil {
 				a.workerErr = r.err
@@ -286,11 +290,30 @@ func (a *App) collect() {
 		default:
 			a.cache.add(r)
 			if r.task.text {
+				delete(a.found.marks, page) // made without glyphs, if it failed before
 				a.indexPage(page, r.text.Search, r.text.Lines)
 			}
 		}
 		a.dirty = true
 	}
+}
+
+// pageMsg is the status line's message for a page's failure.
+func pageMsg(page int, err error) string { return fmt.Sprintf("Page %d: %v", page+1, err) }
+
+// retryText forgets that a page's text failed, now that the index could read
+// the page: its hits need the glyphs. A page is indexed once, so its text is
+// tried again once.
+func (a *App) retryText(page int) {
+	r, ok := a.cache.get(textTask(page))
+	if !ok || r.err == nil {
+		return
+	}
+	a.cache.drop(textTask(page))
+	if a.msg == pageMsg(page, r.err) {
+		a.msg = ""
+	}
+	a.dirty = true
 }
 func textTask(page int) task { return task{text: true, tile: pdf.Tile{Page: int32(page)}} }
 
@@ -616,7 +639,7 @@ func (a *App) status() string {
 	case a.panel.kind == outlinePanel:
 		more = "j k move, Return jumps, Esc closes"
 	case a.found.query != "":
-		more = a.found.status(a.index.left > 0)
+		more = a.found.status(a.index.left > 0) + a.index.unread()
 	case a.digits != "":
 		more = "go to " + a.digits
 	}

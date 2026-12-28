@@ -21,8 +21,9 @@ type index struct {
 	text, lower []string
 	lines       [][]int32 // where each page's lines start in text
 	ready       []bool
-	left        int // pages not yet indexed
-	batch       int // pages the plan still asks for
+	failed      map[int]bool // ready, but only as pages that could not be read
+	left        int          // pages not yet indexed
+	batch       int          // pages the plan still asks for
 }
 
 // indexBatch is how many pages the plan asks the index for at a time: a
@@ -31,7 +32,7 @@ const indexBatch = 256
 
 func (x *index) size(n int) {
 	if len(x.ready) != n {
-		*x = index{text: make([]string, n), lower: make([]string, n), lines: make([][]int32, n), ready: make([]bool, n), left: n}
+		*x = index{text: make([]string, n), lower: make([]string, n), lines: make([][]int32, n), ready: make([]bool, n), failed: make(map[int]bool), left: n}
 	}
 }
 
@@ -113,13 +114,45 @@ func normalize(q string) string {
 
 // indexPage adds a page's search text to the index, and the page's hits to
 // the search. Lower case keeps every letter's length, so a hit's offsets fit
-// both; a page with no capitals shares its text.
+// both; a page with no capitals shares its text. The first text counts, also
+// after a failure.
 func (a *App) indexPage(page int, text string, lines []int32) {
 	a.index.size(len(a.l.sizes))
-	if a.index.ready[page] {
+	repaired := a.index.failed[page]
+	if a.index.ready[page] && !repaired {
 		return
 	}
 	a.index.text[page], a.index.lower[page], a.index.lines[page] = text, lower(text), lines
+	if !repaired {
+		a.indexed(page)
+		return
+	}
+	// The page was counted when it failed, with no hits.
+	delete(a.index.failed, page)
+	if a.finding != nil {
+		a.finding.again = true
+	} else if a.refound {
+		a.refound, a.dirty = false, true // a highlight may be on it
+	}
+	if a.found.query != "" {
+		a.searchPage(page)
+		a.dirty = true
+	}
+}
+
+// indexFailed passes over a page that cannot be read, so searches do not
+// wait for it. It is not asked for again, but text that comes for the view
+// still goes in.
+func (a *App) indexFailed(page int) {
+	a.index.size(len(a.l.sizes))
+	if !a.index.ready[page] {
+		a.index.failed[page] = true
+		a.indexed(page)
+	}
+}
+
+// indexed counts a page as done, read or not.
+func (a *App) indexed(page int) {
 	a.index.ready[page] = true
 	a.index.left--
 	// The plan's pages are done, and no frame asked for more: draw to.
@@ -346,6 +379,9 @@ func (f *finder) status(indexing bool) string {
 	case f.waiting:
 		return "searching"
 	case f.page < 0:
+		if f.total > 0 { // on a page read since
+			return fmt.Sprintf("match 0 of %d", f.total)
+		}
 		return "no match"
 	}
 	at := f.at + 1
@@ -357,6 +393,18 @@ func (f *finder) status(indexing bool) string {
 		s += "+"
 	}
 	return s
+}
+
+// unread says how many pages a search could not look at, or "".
+func (x *index) unread() string {
+	switch n := len(x.failed); n {
+	case 0:
+		return ""
+	case 1:
+		return ", 1 page cannot be read"
+	default:
+		return fmt.Sprintf(", %d pages cannot be read", n)
+	}
 }
 
 // common ranks bytes by how often they come in English text: a space most,

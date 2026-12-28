@@ -122,6 +122,7 @@ type refinding struct {
 	placed    map[markKey]Mark      // highlights found
 	marked    map[Bookmark]Bookmark // marks found, by what they were
 	unread    []int                 // pages whose glyphs cannot be read
+	again     bool                  // a page was read since that had failed: look once more
 	failed    bool                  // a save failed, and the status line said so
 	retry     time.Time             // when to save again, after that
 }
@@ -267,7 +268,7 @@ func (a *App) saveFound(now time.Time, wake func()) {
 		a.wakeLater(wake)
 		return
 	}
-	a.finding, a.refound, a.dirty = nil, true, true
+	a.finding, a.refound, a.dirty = nil, !f.again, true
 	var lost, found []string
 	for _, c := range []struct {
 		lost, moved int
