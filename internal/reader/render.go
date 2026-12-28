@@ -54,11 +54,13 @@ func (r *renderer) start(first worker, open func() (worker, error), n int, wake 
 			delete(all, w)
 			mu.Unlock()
 			w.Close()
-			var next worker
-			if tries < restarts {
-				next, _ = open()
+			if tries == restarts {
+				r.gone(err, wake)
+				return
 			}
-			if next == nil {
+			// Only the error tells: a nil client in next is not a nil worker.
+			next, openErr := open()
+			if openErr != nil {
 				r.gone(err, wake)
 				return
 			}

@@ -369,6 +369,96 @@ func TestWorkersDie(t *testing.T) {
 	if got[-1] == nil || got[-1].Error() != "worker gone" {
 		t.Fatalf("no worker left: %v", got)
 	}
+	// As Doc.open fails: its nil client in a worker is not a nil worker.
+	failed := func() (worker, error) { opens++; var c *pdf.Client; return c, errors.New("no more") }
+	opens = 0
+	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, failed)
+	if got[-1] == nil || got[-1].Error() != "worker gone" || opens != 1 {
+		t.Fatalf("replacement failed: %v, %d opened", got, opens)
+	}
+	opens = 0
+	dead := func() (worker, error) {
+		opens++
+		w := &dyingSource{lockedSource: shared, die: -1}
+		w.dead.Store(true)
+		return w, nil
+	}
+	first, _ := dead()
+	opens = 0
+	got = renderPages(t, first, dead)
+	if got[-1] == nil || got[-1].Error() != "worker gone" || opens != restarts {
+		t.Fatalf("restarts used up: %v, %d opened", got, opens)
+	}
+}
+
+// gatedSource holds its tiles back until gate closes.
+type gatedSource struct {
+	dyingSource
+	gate chan struct{}
+}
+
+func (s *gatedSource) Render(t pdf.Tile) ([]uint32, error) {
+	<-s.gate
+	return s.dyingSource.Render(t)
+}
+
+// A slot whose replacement fails to open leaves the other slot working. The
+// UI hears of dead workers once, when that one is gone too.
+func TestWorkerSurvivesFailedReplacement(t *testing.T) {
+	shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+	first := &dyingSource{lockedSource: shared}
+	first.dead.Store(true)
+	survivor := &gatedSource{dyingSource{lockedSource: shared, die: 9}, make(chan struct{})}
+	var opens atomic.Int32
+	open := func() (worker, error) {
+		switch opens.Add(1) {
+		case 1:
+			return survivor, nil
+		case 2:
+			close(survivor.gate) // first died; only now may survivor finish a page
+		}
+		var c *pdf.Client
+		return c, errors.New("no more")
+	}
+	r := newRenderer()
+	stop := r.start(first, open, 2, func() {})
+	defer stop()
+	deadline := time.Now().Add(10 * time.Second)
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatal("timed out: " + what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	slots := func() int { r.mu.Lock(); defer r.mu.Unlock(); return r.slots }
+	until("both slots start", func() bool { return slots() == 2 })
+	var ts []task
+	for p := range int32(4) {
+		ts = append(ts, task{tile: pdf.Tile{Page: p, Scale: 1, W: 4, H: 4}})
+	}
+	r.plan(ts)
+	var got []result
+	until("the survivor renders every page", func() bool { got = append(got, r.collect()...); return len(got) >= 4 })
+	until("the failed slot retires", func() bool { return slots() == 1 })
+	got = append(got, r.collect()...)
+	for _, res := range got {
+		if res.err != nil || res.task == (task{}) {
+			t.Fatalf("with a worker left: page %d, %v", res.task.tile.Page, res.err)
+		}
+	}
+	if len(got) != 4 || opens.Load() != 2 {
+		t.Fatalf("%d results, %d opened", len(got), opens.Load())
+	}
+	r.plan([]task{{tile: pdf.Tile{Page: 9, Scale: 1, W: 4, H: 4}}})
+	until("the last slot retires", func() bool { return slots() == 0 })
+	stop()
+	got = r.collect()
+	if len(got) != 1 || got[0].task != (task{}) || got[0].err == nil || got[0].err.Error() != "worker gone" || opens.Load() != 3 {
+		t.Fatalf("no worker left: %v, %d opened", got, opens.Load())
+	}
 }
 
 // A 4K window prefetches less, so its cache stays within maxCache and the
