@@ -35,7 +35,16 @@ func newKeymap(keys map[string][]string) keymap {
 	}
 	return km
 }
+
+// useConfig takes c. The status line and dark pages, which keys toggle in
+// each tab, follow c only where it differs from the config used before.
 func (a *App) useConfig(c config.Config) {
+	if c.StatusBar != a.cfg.StatusBar {
+		a.hideStatus = !c.StatusBar
+	}
+	if c.DarkMode != a.cfg.DarkMode {
+		a.dark = c.DarkMode
+	}
 	a.cfg, a.keys = c, newKeymap(c.Keys)
 	for action, list := range c.TabKeys {
 		for _, key := range list {
@@ -62,12 +71,6 @@ func (a *App) reload() {
 	if err != nil {
 		a.msg = err.Error()
 		return
-	}
-	if c.StatusBar != a.cfg.StatusBar {
-		a.hideStatus = !c.StatusBar
-	}
-	if c.DarkMode != a.cfg.DarkMode {
-		a.dark = c.DarkMode
 	}
 	// A new font that cannot be found keeps the old one.
 	if c.Font != a.cfg.Font && a.font != nil {

@@ -2,11 +2,14 @@ package reader
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"okur/internal/config"
 	"okur/internal/display"
+	"okur/internal/font"
 	"okur/internal/pdf"
 )
 
@@ -339,6 +342,138 @@ func TestCloseTabClearsSlot(t *testing.T) {
 			if want := map[bool]int{true: 1}[j == i]; n != want {
 				t.Errorf("tab %d closed: tab %d stopped %d times, want %d", i, j, n, want)
 			}
+		}
+	}
+}
+
+// openTab opens a small PDF, unlike the others by its page's width, in s as
+// Run does, with a real worker.
+func openTab(t *testing.T, s *session, width int) *App {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), fmt.Sprint(width, ".pdf"))
+	paper := fmt.Sprintf("%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"+
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"+
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d 800] >>\nendobj\n"+
+		"trailer\n<< /Size 4 /Root 1 0 R >>\n%%%%EOF\n", width)
+	if err := os.WriteFile(path, []byte(paper), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := OpenDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(s.tabs)
+	if ok, err := s.add(d); !ok || len(s.tabs) != n+1 {
+		t.Fatalf("add: %v, %v, %d tabs", ok, err, len(s.tabs))
+	}
+	a := s.tabs[n]
+	a.ready = true // as if drawn: it takes keys
+	a.l.rebuild(300, 400, 1, 0, 0)
+	return a
+}
+
+// A config read again by the tab shown goes to every tab, and to the tabs
+// opened later. What a key toggled in a tab stays, unless that setting is
+// what changed. workers stays as okur started.
+func TestConfigReachesAllTabs(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "okur.conf")
+	when := time.Now().Add(-time.Hour)
+	edit := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when = when.Add(time.Minute) // a new time even within the clock's step
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press := func(s *session, key, mods int) {
+		e := typed(key, mods)
+		e.Y = 100
+		s.handle(e)
+	}
+	cfg := config.Default()
+	cfg.Workers = 1
+	f, err := font.Open(cfg.Font)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &session{cfg: cfg, cfgPath: path, font: f, press: -1}
+	defer func() {
+		if err := s.closeAll(); err != nil {
+			t.Error(err)
+		}
+		s.font.Close()
+	}()
+	check := func(what string, step int, background uint32) {
+		t.Helper()
+		if s.cfg.ScrollStep != step || s.cfg.Workers != 1 {
+			t.Errorf("%s: the session has scroll_step %d, workers %d", what, s.cfg.ScrollStep, s.cfg.Workers)
+		}
+		for i, a := range s.tabs {
+			if a.cfg.ScrollStep != step || a.cfg.Background != background || a.keys.actions["o"] != "scroll_down" || a.keys.actions["j"] != "" {
+				t.Errorf("%s: tab %d has scroll_step %d, background %x, o does %q, j %q", what, i,
+					a.cfg.ScrollStep, a.cfg.Background, a.keys.actions["o"], a.keys.actions["j"])
+			}
+			if a.font != s.font || !a.cfgSeen.Equal(when) {
+				t.Errorf("%s: tab %d has another font or config time", what, i)
+			}
+		}
+	}
+
+	openTab(t, s, 500)
+	openTab(t, s, 501)
+	press(s, 'r', 1) // the second tab goes dark by hand
+	const live = "scroll_step = 33\nbackground = #112233\nworkers = 4\n"
+	const keys = "[keys]\nscroll_down = o\n"
+	edit(live + keys)
+	press(s, 'o', 0)
+	check("edit", 33, 0x112233)
+	c := openTab(t, s, 502)
+	check("tab opened after the edit", 33, 0x112233)
+	if c.render.slots != 1 {
+		t.Errorf("the new tab has %d workers, okur started with 1", c.render.slots)
+	}
+	if s.tabs[0].dark || !s.tabs[1].dark || c.dark {
+		t.Error("an edit elsewhere changed which tabs are dark")
+	}
+
+	// A bad edit, first read by the new tab, changes nothing but the message.
+	edit("scroll_step = 44\nzoom_step = x\n")
+	press(s, 'o', 0)
+	if c.msg != "bad config line 2: zoom_step" {
+		t.Errorf("bad edit: message %q", c.msg)
+	}
+	check("bad edit", 33, 0x112233)
+	openTab(t, s, 503)
+	check("tab opened after a bad edit", 33, 0x112233)
+
+	// A new font replaces the old one in every tab.
+	old := s.font
+	edit("font = monospace:size=20\n" + live + keys)
+	press(s, 'o', 0)
+	check("new font", 33, 0x112233)
+	if s.font == old || s.font.Height() <= f.Height() {
+		t.Error("the new font is not in use")
+	}
+	now := s.font
+	openTab(t, s, 504)
+	press(s, 'o', 0) // nothing changed: nothing is opened or closed again
+	check("tab opened after the new font", 33, 0x112233)
+	if s.font != now {
+		t.Error("the font was opened again without an edit")
+	}
+
+	// dark_mode and statusbar themselves changed: every tab follows.
+	edit("dark_mode = true\nstatusbar = false\n" + live + keys)
+	press(s, 'o', 0)
+	openTab(t, s, 505)
+	check("dark_mode", 33, 0x112233)
+	for i, a := range s.tabs {
+		if !a.dark || !a.hideStatus {
+			t.Errorf("dark_mode = true, statusbar = false: tab %d dark %v, status line hidden %v", i, a.dark, a.hideStatus)
 		}
 	}
 }

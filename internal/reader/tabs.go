@@ -100,8 +100,8 @@ func (d *Doc) open(ctx context.Context) (*pdf.Client, error) {
 type session struct {
 	win     *display.Window
 	tabs    []*App
-	at      int // the tab shown
-	cfg     config.Config
+	at      int           // the tab shown
+	cfg     config.Config // as last read, but for Workers, which stays as okur started
 	cfgPath string
 	cfgSeen time.Time
 	font    *font.Font
@@ -371,8 +371,11 @@ func (s *session) handle(e display.Event) {
 	s.list(a)
 	a.handle(e)
 	if a.font != s.font || a.cfgSeen != s.cfgSeen {
-		// The config was read again: every tab takes it, and the font.
-		s.font, s.cfgSeen = a.font, a.cfgSeen
+		// The config was read again: every tab takes it, and the font, as
+		// do the tabs opened later.
+		workers := s.cfg.Workers
+		s.cfg, s.font, s.cfgSeen = a.cfg, a.font, a.cfgSeen
+		s.cfg.Workers = workers
 		for _, t := range s.tabs {
 			t.font, t.cfgSeen = a.font, a.cfgSeen
 			t.useConfig(a.cfg)
