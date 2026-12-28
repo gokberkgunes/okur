@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -255,7 +256,7 @@ func (a *App) close() error {
 // closeTab closes tab i and shows the one that takes its place.
 func (s *session) closeTab(i int) {
 	err := s.tabs[i].close()
-	s.tabs = append(s.tabs[:i], s.tabs[i+1:]...)
+	s.tabs = slices.Delete(s.tabs, i, i+1) // clears the slot: the App can be freed
 	s.moved()
 	if len(s.tabs) == 0 {
 		return

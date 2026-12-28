@@ -310,6 +310,39 @@ func TestCloseWhileDragged(t *testing.T) {
 	}
 }
 
+// A closed tab leaves no pointer to its App in the slice's array, which
+// would keep its tiles and index in memory. The others keep their order.
+func TestCloseTabClearsSlot(t *testing.T) {
+	for i, c := range []struct {
+		at   int // the tab shown after b, the second, was
+		left string
+	}{
+		{0, "[b.pdf c.pdf]"},
+		{1, "[a.pdf c.pdf]"},
+		{1, "[a.pdf b.pdf]"},
+	} {
+		s := newTabs(t, config.Default(), "a.pdf", "b.pdf", "c.pdf")
+		s.show(1)
+		stops := make([]int, 3)
+		for j, a := range s.tabs {
+			a.stop = func() { stops[j]++ }
+		}
+		all := s.tabs
+		s.closeTab(i)
+		if got := fmt.Sprint(names(s)); got != c.left || s.at != c.at {
+			t.Errorf("tab %d closed: %s left, at %d, want %s, at %d", i, got, s.at, c.left, c.at)
+		}
+		if &s.tabs[0] != &all[0] || all[2] != nil {
+			t.Errorf("tab %d closed: the array still holds a tab past the end", i)
+		}
+		for j, n := range stops {
+			if want := map[bool]int{true: 1}[j == i]; n != want {
+				t.Errorf("tab %d closed: tab %d stopped %d times, want %d", i, j, n, want)
+			}
+		}
+	}
+}
+
 func TestFuzzy(t *testing.T) {
 	for _, c := range []struct {
 		query, name string
