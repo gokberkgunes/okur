@@ -3,6 +3,7 @@ package reader
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 
 	"okur/internal/display"
 	"okur/internal/font"
@@ -36,16 +37,17 @@ type panel struct {
 	from    Place // where the marks list was opened
 	widths  widths
 	query   string // typed into the tabs list, to find a tab
+
+	highlights []highlight // App.highlights's, nil until asked for
 }
 
 // widths are the open panel's widest entries, measured once for so many
 // entries in a font, with or without the outline the marks are named from:
-// a long outline is not measured at every key.
+// a long outline is not measured at every key. A save measures them again.
 type widths struct {
 	n, line             int
 	f                   *font.Font
 	outlined            bool
-	query               string
 	content, sign, page int
 }
 
@@ -119,14 +121,32 @@ func (a *App) rows(from, to int) []row {
 		}
 	case tabsPanel:
 		for _, f := range a.tabsFound()[from:to] {
-			t := a.tabList[f.tab]
-			number := fmt.Sprintf("%d  ", f.tab+1)
-			r := row{text: number + f.name, page: fmt.Sprintf("%d/%d", t.page, t.pages)}
-			for _, m := range f.marks {
-				r.marks = append(r.marks, len(number)+m)
-			}
-			rows = append(rows, r)
+			rows = append(rows, a.tabRow(f))
 		}
+	}
+	return rows
+}
+
+// tabRow is a tab as the tabs list shows it.
+func (a *App) tabRow(f found) row {
+	t := a.tabList[f.tab]
+	number := fmt.Sprintf("%d  ", f.tab+1)
+	r := row{text: number + f.name, page: fmt.Sprintf("%d/%d", t.page, t.pages)}
+	for _, m := range f.marks {
+		r.marks = append(r.marks, len(number)+m)
+	}
+	return r
+}
+
+// allRows lists all the open panel's entries: every tab, also while typing
+// finds fewer.
+func (a *App) allRows() []row {
+	if a.panel.kind != tabsPanel {
+		return a.rows(0, a.entries())
+	}
+	var rows []row
+	for i, t := range a.tabList {
+		rows = append(rows, a.tabRow(found{tab: i, name: filepath.Base(t.path)}))
 	}
 	return rows
 }
@@ -186,14 +206,14 @@ func (a *App) listBox(cw, ch int, u ui, title string) listBox {
 	pad, gap, zero := 2*u.pad, u.f.Width("  "), u.f.Width("0")
 	b := listBox{pad: pad}
 	n := a.entries()
-	if m := &a.panel.widths; m.n != n || m.line != u.line || m.f != u.f || m.outlined != a.outlined || m.query != a.panel.query {
-		*m = widths{n: n, line: u.line, f: u.f, outlined: a.outlined, query: a.panel.query}
-		// The tabs list is measured whole, so the box keeps its width as
-		// typing finds fewer tabs.
-		query := a.panel.query
-		a.panel.query = ""
-		rows := a.rows(0, a.entries())
-		a.panel.query = query
+	all := n
+	if a.panel.kind == tabsPanel {
+		// Measured whole, so the box keeps its width as typing finds fewer.
+		all = len(a.tabList)
+	}
+	if m := &a.panel.widths; m.n != all || m.line != u.line || m.f != u.f || m.outlined != a.outlined {
+		*m = widths{n: all, line: u.line, f: u.f, outlined: a.outlined}
+		rows := a.allRows()
 		for _, r := range rows {
 			m.sign, m.page = max(m.sign, u.f.Width(r.sign)), max(m.page, u.f.Width(r.page))
 		}

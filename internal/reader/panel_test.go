@@ -1,6 +1,9 @@
 package reader
 
 import (
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"okur/internal/display"
@@ -79,5 +82,84 @@ func TestOutlineComesFromTheWorker(t *testing.T) {
 	}
 	if _, ok := a.planned[outlineTask]; ok {
 		t.Fatal("outline asked for again")
+	}
+}
+
+// The highlights list is built once and again after every save: a new, a
+// changed, a deleted and a moved highlight show, also when their number
+// stays, and the box fits them.
+func TestHighlightListFollowsTheRecord(t *testing.T) {
+	a := markApp(t)
+	q := func(y float32) []pdf.Quad {
+		return []pdf.Quad{{UL: pdf.Point{X: 10, Y: y}, UR: pdf.Point{X: 50, Y: y}, LL: pdf.Point{X: 10, Y: y + 10}, LR: pdf.Point{X: 50, Y: y + 10}}}
+	}
+	edit := func(f func(r *Record)) {
+		t.Helper()
+		if _, ok := a.save(f); !ok {
+			t.Fatal(a.msg)
+		}
+	}
+	edit(func(r *Record) {
+		r.Highlights = []Mark{
+			{ID: "b", Page: 1, Text: "ikin-\nci", Quads: q(20)},
+			{ID: "a", Page: 0, Text: "first", Quads: q(20)},
+			{ID: "b", Page: 2, Text: "part", Quads: q(20)},
+		}
+	})
+	a.press("gh")
+	check := func(what string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, r := range a.rows(0, a.entries()) {
+			got = append(got, r.page+" "+r.text)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: rows %q, want %q", what, got, want)
+		}
+		if !reflect.DeepEqual(a.highlights(), listHighlights(a.record.Highlights)) {
+			t.Fatalf("%s: an old list", what)
+		}
+		b := a.box()
+		a.panel.widths = widths{}
+		if fresh := a.box(); b != fresh {
+			t.Fatalf("%s: box %+v, want %+v", what, b, fresh)
+		}
+	}
+	check("opened", "p.1 first", "p.2 ikinci part")
+	if hs := a.highlights(); &hs[0] != &a.highlights()[0] {
+		t.Fatal("the list is built again with nothing changed")
+	}
+	long := strings.Repeat("a long note ", 5)
+	edit(func(r *Record) { r.Highlights[1].Note = long })
+	check("a note", "p.1 first  — "+long, "p.2 ikinci part")
+	edit(func(r *Record) { r.Highlights[1].Note = "" })
+	check("no note", "p.1 first", "p.2 ikinci part")
+	edit(func(r *Record) { r.Highlights[1].Moved = true })
+	check("moved", "p.2 ikinci part", "p.? first")
+	if title := a.panelTitle(); title != "HIGHLIGHTS 2    1 not found in this version" {
+		t.Fatalf("title %q", title)
+	}
+	edit(func(r *Record) { r.Highlights[1].Moved, r.Highlights[1].Page = false, 3 })
+	check("found again", "p.2 ikinci part", "p.4 first")
+	edit(func(r *Record) { r.Highlights[1] = Mark{ID: "c", Page: 0, Text: "other", Quads: q(20)} })
+	check("replaced", "p.1 other", "p.2 ikinci part")
+	a.press("gg")
+	a.press("d")
+	check("deleted", "p.2 ikinci part")
+	a.undoChange()
+	check("undone", "p.1 other", "p.2 ikinci part")
+}
+
+// The tabs list's box is measured over all tabs, whatever is typed.
+func TestTabsBoxKeepsItsWidth(t *testing.T) {
+	a := outlineApp()
+	a.tabList = []tabInfo{{"/x/short.pdf", 1, 2}, {"/x/" + strings.Repeat("long", 12) + ".pdf", 3, 40}}
+	a.openPanel(tabsPanel)
+	want := a.box().w
+	for _, query := range []string{"short", "zzz", ""} {
+		a.panel.query, a.panel.widths = query, widths{}
+		if got := a.box().w; got != want || a.panel.query != query {
+			t.Fatalf("%q typed: width %d, want %d, query %q", query, got, want, a.panel.query)
+		}
 	}
 }

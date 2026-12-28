@@ -10,47 +10,86 @@ import (
 // match. White space becomes one space. The worker builds it for the search
 // index; the window walks the glyphs the same way to find a hit's glyphs.
 
-// walk gives each rune of gs's search text in order, with its glyph, or -1
-// for a space between lines. A hyphen waits for the next glyph: at a line's
-// end it goes.
-func walk(gs []Glyph, emit func(r rune, g int)) {
-	var last, hr rune // the last rune given; a hyphen waiting
-	hg, started := -1, false
-	put := func(r rune, g int) {
-		if hg >= 0 {
-			emit(hr, hg)
-			last, hg, started = hr, -1, true
-		}
-		if r == '-' || r == '\u00ad' || r == '‐' {
-			hr, hg = r, g
+// joiner makes search text of runes and line ends given in order: emit gets
+// each rune of it, with the place given with it, or -1 for a space between
+// lines. A hyphen waits for what comes next: at a line's end it goes.
+type joiner struct {
+	emit     func(r rune, at int)
+	last     rune // the last rune given
+	hyphen   rune // waiting, if hyphenAt is not -1
+	hyphenAt int
+	started  bool
+}
+
+func (j *joiner) flush() {
+	if j.hyphenAt >= 0 {
+		j.emit(j.hyphen, j.hyphenAt)
+		j.last, j.hyphenAt, j.started = j.hyphen, -1, true
+	}
+}
+
+// line ends a line that more text follows.
+func (j *joiner) line() {
+	if j.hyphenAt >= 0 {
+		j.hyphenAt = -1
+	} else if j.started && j.last != ' ' {
+		j.emit(' ', -1)
+		j.last = ' '
+	}
+}
+
+func (j *joiner) add(r rune, at int) {
+	if unicode.IsSpace(r) {
+		if j.hyphenAt < 0 && (!j.started || j.last == ' ') {
 			return
 		}
-		emit(r, g)
-		last, started = r, true
+		r = ' '
 	}
+	j.flush()
+	if r == '-' || r == '\u00ad' || r == '‐' {
+		j.hyphen, j.hyphenAt = r, at
+		return
+	}
+	j.emit(r, at)
+	j.last, j.started = r, true
+}
+
+// walk gives each rune of gs's search text in order, with its glyph, or -1
+// for a space between lines.
+func walk(gs []Glyph, emit func(r rune, g int)) {
+	j := joiner{emit: emit, hyphenAt: -1}
 	for i, g := range gs {
 		if i > 0 && g.Line != gs[i-1].Line {
-			if hg >= 0 {
-				hg = -1
-			} else if started && last != ' ' {
-				put(' ', -1)
-			}
+			j.line()
 		}
 		r := rune(g.Code)
 		if !utf8.ValidRune(r) {
 			r = utf8.RuneError
 		}
-		if unicode.IsSpace(r) {
-			if hg < 0 && (!started || last == ' ') {
-				continue
-			}
-			r = ' '
+		j.add(r, i)
+	}
+	j.flush()
+}
+
+// JoinLines is plain text, its lines apart by \n, as search sees it: what
+// SearchText gives for the same lines of glyphs.
+func JoinLines(text string) string {
+	b := make([]byte, 0, len(text))
+	j := joiner{emit: func(r rune, _ int) { b = utf8.AppendRune(b, r) }, hyphenAt: -1}
+	ended := false // empty lines have no glyphs: they end a line only once
+	for i, r := range text {
+		if r == '\n' {
+			ended = true
+			continue
 		}
-		put(r, i)
+		if ended {
+			j.line()
+			ended = false
+		}
+		j.add(r, i)
 	}
-	if hg >= 0 {
-		emit(hr, hg)
-	}
+	j.flush()
+	return string(b)
 }
 
 // SearchText is gs's text as search sees it.

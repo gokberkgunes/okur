@@ -20,15 +20,7 @@ import (
 // indexForm is a highlight's text as the index holds it: lines joined as
 // pdf.SearchText joins them, so a word broken across lines in one version matches
 // it whole in the other.
-func indexForm(text string) string {
-	var gs []pdf.Glyph
-	for i, line := range strings.Split(text, "\n") {
-		for _, r := range line {
-			gs = append(gs, pdf.Glyph{Code: r, Line: int32(i)})
-		}
-	}
-	return strings.TrimSpace(pdf.SearchText(gs))
-}
+func indexForm(text string) string { return strings.TrimSpace(pdf.JoinLines(text)) }
 
 // refindPage is the indexed page nearest m's old page whose text holds
 // m's, or -1. A shorter version may not have the old page: the search then

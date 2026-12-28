@@ -87,3 +87,36 @@ func TestSearchAt(t *testing.T) {
 		t.Errorf("no glyphs: %q at %d", text, got)
 	}
 }
+
+// JoinLines gives plain text what SearchText gives the same lines of glyphs.
+func TestJoinLines(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                          "",
+		"vege-\ntated  bed":         "vegetated bed",
+		"a-\n\nb":                   "ab",
+		"a\n\n b":                   "a b",
+		"a- \nb":                    "a- b",
+		"a-\n":                      "a-",
+		"öğ\u00ad\nren‐\nme\u00a0İ": "öğrenme İ",
+		"a\xffb":                    "a\ufffdb",
+	} {
+		if got := JoinLines(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	// Every short text of these.
+	parts := []string{"a", "ş", "-", "\u00ad", " ", "\t", "\n"}
+	texts := []string{""}
+	for range 6 {
+		var longer []string
+		for _, s := range texts {
+			if got, want := JoinLines(s), SearchText(lines(strings.Split(s, "\n")...)); got != want {
+				t.Fatalf("%q: %q, want %q", s, got, want)
+			}
+			for _, p := range parts {
+				longer = append(longer, s+p)
+			}
+		}
+		texts = longer
+	}
+}

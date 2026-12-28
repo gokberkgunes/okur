@@ -251,6 +251,7 @@ func (a *App) save(edit func(*Record)) (warn string, ok bool) {
 		return "", false
 	}
 	a.record = r
+	a.panel.highlights, a.panel.widths = nil, widths{} // listed anew
 	if err != nil {
 		warn = ", but " + err.Error()
 	}

@@ -288,12 +288,21 @@ type highlight struct {
 	text string
 }
 
-// highlights is every highlight in the order they come in the paper; those
-// not found in this version, kept but not drawn, come last.
+// highlights is listHighlights of the record, kept while the panel is open
+// until save replaces the record.
 func (a *App) highlights() []highlight {
+	if a.panel.highlights == nil {
+		a.panel.highlights = listHighlights(a.record.Highlights)
+	}
+	return a.panel.highlights
+}
+
+// listHighlights is every highlight in the order they come in the paper;
+// those not found in this version, kept but not drawn, come last.
+func listHighlights(marks []Mark) []highlight {
 	var hs []highlight
 	at := map[string]int{}
-	for _, m := range a.record.Highlights {
+	for _, m := range marks {
 		i, ok := at[m.ID]
 		if !ok {
 			at[m.ID] = len(hs)
