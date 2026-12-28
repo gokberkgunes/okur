@@ -105,11 +105,12 @@ type session struct {
 	cfgPath string
 	cfgSeen time.Time
 	font    *font.Font
-	bars    bars // where the last frame put the pages and the tab names
-	w       int  // the window's width, last frame
-	press   int  // the tab the left button went down on, or -1
-	onBar   bool // the pointer is on a bar
-	done    bool // Q: close every tab and the window
+	bars    bars  // where the last frame put the pages and the tab names
+	w       int   // the window's width, last frame
+	press   int   // the tab the left button went down on, or -1
+	onBar   bool  // the pointer is on a bar
+	done    bool  // Q: close every tab and the window
+	err     error // from saving the last tab's place: no tab is left to show it
 }
 
 // Run shows d, then each document that comes from paths in a tab of its
@@ -141,8 +142,7 @@ func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cf
 	for len(s.tabs) > 0 {
 		events, open, err := win.Poll()
 		if err != nil {
-			s.closeAll()
-			return err
+			return errors.Join(err, s.closeAll())
 		}
 		if !open {
 			break
@@ -250,17 +250,19 @@ func (a *App) close() error {
 	defer a.file.Close()
 	if a.ready {
 		_, err := a.store.Save(a.l.place(a.zoom), nil)
-		return err
+		return placeError(err)
 	}
 	return nil
 }
 
-// closeTab closes tab i and shows the one that takes its place.
+// closeTab closes tab i and shows the one that takes its place. An error
+// from saving goes to that one's status line, or to Run after the last tab.
 func (s *session) closeTab(i int) {
 	err := s.tabs[i].close()
 	s.tabs = slices.Delete(s.tabs, i, i+1) // clears the slot: the App can be freed
 	s.moved()
 	if len(s.tabs) == 0 {
+		s.err = err
 		return
 	}
 	if s.at > i || s.at == len(s.tabs) {
@@ -268,12 +270,14 @@ func (s *session) closeTab(i int) {
 	}
 	s.show(s.at)
 	if err != nil {
-		s.tabs[s.at].msg = "Place not saved: " + err.Error()
+		s.tabs[s.at].msg = err.Error()
 	}
 }
 
+// closeAll closes the tabs left. Its error is every place not saved, the last
+// tab's to close before it too.
 func (s *session) closeAll() error {
-	var errs []error
+	errs := []error{s.err}
 	for _, t := range s.tabs {
 		errs = append(errs, t.close())
 	}
@@ -290,7 +294,7 @@ func (s *session) detach(i int) {
 		return
 	}
 	if a.ready {
-		if _, err := a.store.Save(a.l.place(a.zoom), nil); err != nil {
+		if _, err := a.store.Save(a.l.place(a.zoom), nil); !published(err) {
 			a.msg = "Not detached: " + err.Error()
 			return
 		}

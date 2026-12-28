@@ -139,6 +139,7 @@ type App struct {
 	saved, seen              Place       // the place last saved; the place last seen
 	seenAt                   time.Time   // when the view came to the place last seen
 	placeKnown               bool        // saved and seen are set
+	saveErr                  string      // why the place is not saved, as the status line said it
 	saveTimer                *time.Timer // wakes the loop to save the place
 	font                     *font.Font
 	path                     string   // the document's absolute path, the tab's name
@@ -178,7 +179,9 @@ const saveDelay = 3 * time.Second
 
 // savePlace saves the place once the view has stayed put for saveDelay, so
 // a crash or a kill loses at most the last few seconds of reading. wake
-// brings the loop back when the delay is up.
+// brings the loop back when the delay is up. A place that could not be
+// saved is tried again after the same delay; the status line says so once,
+// until a save works.
 func (a *App) savePlace(now time.Time, wake func()) {
 	if !a.ready {
 		return
@@ -197,12 +200,53 @@ func (a *App) savePlace(now time.Time, wake func()) {
 			a.saveTimer.Reset(saveDelay)
 		}
 	case now.Sub(a.seenAt) >= saveDelay:
+		_, err := a.store.Save(p, nil)
+		if !published(err) {
+			a.seenAt = now
+			a.saveTimer.Reset(saveDelay)
+			if a.saveErr == "" {
+				a.saveErr = placeError(err).Error()
+				a.msg, a.dirty = a.saveErr, true
+			}
+			return
+		}
 		a.saved = p
-		if _, err := a.store.Save(p, nil); err != nil {
-			a.msg = "Place not saved: " + err.Error()
-			a.dirty = true
+		if a.saveErr != "" && a.msg == a.saveErr {
+			a.msg, a.dirty = "", true // no longer so
+		}
+		a.saveErr = ""
+		if err != nil {
+			a.msg, a.dirty = placeError(err).Error(), true
 		}
 	}
+}
+
+// placeError says what err, from saving the place, means for it.
+func placeError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case published(err):
+		return fmt.Errorf("Place saved, but %w", err)
+	}
+	return fmt.Errorf("Place not saved: %w", err)
+}
+
+// save makes edit to the record, under the store's lock, and saves the
+// place with it. If ok, the record is saved, and warn ends the message that
+// says so: why a power cut may undo it, or "". If not, the status line says
+// why, and nothing has changed.
+func (a *App) save(edit func(*Record)) (warn string, ok bool) {
+	r, err := a.store.Save(a.l.place(a.zoom), edit)
+	if !published(err) {
+		a.msg = err.Error()
+		return "", false
+	}
+	a.record = r
+	if err != nil {
+		warn = ", but " + err.Error()
+	}
+	return warn, true
 }
 
 func (a *App) collect() {

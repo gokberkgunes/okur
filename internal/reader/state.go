@@ -130,7 +130,7 @@ func (s Store) inherit() (Record, error) {
 	for i := range old.Bookmarks {
 		old.Bookmarks[i].Moved = old.Bookmarks[i].Text != ""
 	}
-	return s.Save(old.Place, func(r *Record) {
+	r, err := s.Save(old.Place, func(r *Record) {
 		if len(r.Highlights) == 0 {
 			r.Highlights = old.Highlights
 		}
@@ -138,6 +138,10 @@ func (s Store) inherit() (Record, error) {
 			r.Bookmarks = old.Bookmarks
 		}
 	})
+	if published(err) {
+		err = nil // if it is lost, the old record is there to inherit again
+	}
+	return r, err
 }
 func (s Store) load() (Record, error) {
 	r := Record{Version: 1}
@@ -165,7 +169,38 @@ func (s Store) load() (Record, error) {
 	return r, nil
 }
 
-// Merge new marks under the lock so another window's annotations survive.
+// unsyncedError is Save's error when the record is in place, for every
+// window to read, but its directory could not be synced: a power cut may
+// bring the old record back.
+type unsyncedError struct{ err error }
+
+func (e unsyncedError) Error() string { return "a power cut may undo this save: " + e.err.Error() }
+func (e unsyncedError) Unwrap() error { return e.err }
+
+// published reports whether Save, which returned err, put the record in
+// place. Then its edit must not be made again.
+func published(err error) bool {
+	var u unsyncedError
+	return err == nil || errors.As(err, &u)
+}
+
+// syncDir makes a rename in dir last through a power cut. EINVAL is a file
+// system that syncs no directories: nothing more can be done there.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err = d.Sync(); errors.Is(err, syscall.EINVAL) {
+		return nil
+	}
+	return err
+}
+
+// Save merges new marks under the lock so another window's annotations
+// survive. After an unsyncedError the record returned is the one saved;
+// after any other error the old one is still in place.
 func (s Store) Save(p Place, edit func(*Record)) (Record, error) {
 	lock, e := os.OpenFile(s.file+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
@@ -206,5 +241,11 @@ func (s Store) Save(p Place, edit func(*Record)) (Record, error) {
 	if e == nil {
 		e = os.Rename(f.Name(), s.file)
 	}
-	return r, e
+	if e != nil {
+		return r, e
+	}
+	if e = syncDir(filepath.Dir(s.file)); e != nil {
+		return r, unsyncedError{e}
+	}
+	return r, nil
 }

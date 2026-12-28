@@ -1,0 +1,225 @@
+package reader
+
+import (
+	"errors"
+	"fmt"
+	"okur/internal/config"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// unsyncable is a directory that takes files but cannot be
+// opened, so cannot be synced: every save there is an unsyncedError.
+func unsyncable(t *testing.T) string {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root opens any directory")
+	}
+	dir := t.TempDir()
+	chmod(t, dir, 0300)
+	return dir
+}
+
+// chmod changes dir's mode until the test ends.
+func chmod(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0700) })
+}
+
+// A save that fails before the rename leaves the old record and no
+// temporary file; one that fails after it is published.
+func TestSaveFailures(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes to any directory")
+	}
+	// Each fails the save from inside the edit, after the record is loaded.
+	for _, c := range []struct {
+		name      string
+		fail      func(t *testing.T, s Store)
+		published bool
+	}{
+		{"create", func(t *testing.T, s Store) { chmod(t, filepath.Dir(s.file), 0500) }, false},
+		{"write", func(t *testing.T, s Store) {
+			var old syscall.Rlimit
+			if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old) })
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"rename", func(t *testing.T, s Store) {
+			// A directory in the record's place: no file replaces it.
+			if err := os.Rename(s.file, s.file+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(s.file, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"sync", func(t *testing.T, s Store) { chmod(t, filepath.Dir(s.file), 0300) }, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s := Store{file: filepath.Join(dir, "a.json"), path: "/a.pdf"}
+			if _, err := s.Save(Place{Page: 1}, nil); err != nil {
+				t.Fatal(err)
+			}
+			var got Record
+			var err error
+			t.Run("save", func(t *testing.T) { // its end undoes the failure
+				got, err = s.Save(Place{Page: 2}, func(r *Record) {
+					r.Highlights = []Mark{{ID: "new"}}
+					c.fail(t, s)
+				})
+			})
+			if err == nil || published(err) != c.published {
+				t.Fatalf("published %v: %v", published(err), err)
+			}
+			if c.name == "rename" {
+				os.Remove(s.file)
+				os.Rename(s.file+".old", s.file)
+			}
+			r, e := s.load()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if c.published {
+				if !reflect.DeepEqual(r, got) || r.Place.Page != 2 {
+					t.Fatalf("stored %+v, returned %+v", r, got)
+				}
+			} else if r.Place.Page != 1 || len(r.Highlights) != 0 {
+				t.Fatalf("a failed save stored %+v", r)
+			}
+			if left, _ := filepath.Glob(filepath.Join(dir, ".record-*")); len(left) != 0 {
+				t.Fatalf("left behind %v", left)
+			}
+		})
+	}
+}
+
+// A place that could not be saved is saved later, though the view has not
+// moved: not at every event meanwhile, and the status line says so once.
+func TestPlaceSaveRetries(t *testing.T) {
+	a := markApp(t)
+	dir := filepath.Join(t.TempDir(), "gone")
+	a.store = Store{file: filepath.Join(dir, "a.json")}
+	wake := func() {}
+	t0 := time.Now()
+	at := func(d time.Duration) { a.savePlace(t0.Add(d), wake) }
+	at(0)
+	a.l.scroll = a.l.tops[2]
+	at(time.Second)
+	at(time.Second + saveDelay)
+	if !strings.HasPrefix(a.msg, "Place not saved: ") || a.seen == a.saved {
+		t.Fatalf("no failure: %q", a.msg)
+	}
+	if !a.saveTimer.Stop() {
+		t.Fatal("no wake to try again")
+	}
+	// Another failure keeps the message the reader has seen since.
+	a.msg = "other"
+	at(time.Second + 2*saveDelay)
+	if a.msg != "other" || !a.saveTimer.Stop() {
+		t.Fatalf("second failure: %q", a.msg)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.msg = a.saveErr
+	at(3 * saveDelay) // an event before the delay is up
+	if _, err := os.Stat(a.store.file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("tried again at once")
+	}
+	at(time.Second + 3*saveDelay)
+	if r, err := a.store.load(); err != nil || r.Place != a.l.place(a.zoom) || r.Place.Page != 2 {
+		t.Fatalf("stored %+v: %v", r.Place, err)
+	}
+	if a.msg != "" || a.saveErr != "" {
+		t.Fatalf("saved, still %q", a.msg)
+	}
+	if a.saveTimer.Stop() {
+		t.Fatal("saved, still a wake to come")
+	}
+}
+
+// A place saved but not synced is saved: nothing tries again.
+func TestPlaceUnsynced(t *testing.T) {
+	a := markApp(t)
+	a.store = Store{file: filepath.Join(unsyncable(t), "a.json")}
+	t0 := time.Now()
+	a.savePlace(t0, func() {})
+	a.l.scroll = a.l.tops[2]
+	a.savePlace(t0, func() {})
+	a.saveTimer.Stop()
+	a.savePlace(t0.Add(saveDelay), func() {})
+	if !strings.HasPrefix(a.msg, "Place saved, but ") || a.seen != a.saved || a.saveTimer.Stop() {
+		t.Fatalf("%q", a.msg)
+	}
+}
+
+// After a save that could not be synced the change is there once, its
+// message warns, and undo and the marks work on it.
+func TestUnsyncedEdits(t *testing.T) {
+	a := markApp(t)
+	a.store = Store{file: filepath.Join(unsyncable(t), "a.json")}
+	check := func(what, msg string, highlights, bookmarks int) {
+		t.Helper()
+		r, err := a.store.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Highlights) != highlights || len(r.Bookmarks) != bookmarks || fmt.Sprint(r) != fmt.Sprint(a.record) {
+			t.Fatalf("%s: stored %+v, shown %+v", what, r, a.record)
+		}
+		if !strings.HasPrefix(a.msg, msg) || !strings.Contains(a.msg, ", but a power cut may undo this save: ") {
+			t.Fatalf("%s: %q", what, a.msg)
+		}
+	}
+	a.selection = []Mark{{Page: 0, Text: "new"}}
+	a.press("H")
+	check("H", "Highlight saved", 1, 0)
+	if a.selection != nil || len(a.undo) != 1 {
+		t.Fatalf("still selected %v, %d to undo", a.selection, len(a.undo))
+	}
+	a.selectedID = a.record.Highlights[0].ID
+	a.press("c")
+	check("c", "Highlight updated", 1, 0)
+	a.press("u")
+	check("u", "Highlight restored", 1, 0)
+	a.press("u")
+	check("u again", "Highlight removed", 0, 0)
+	if len(a.undo) != 0 {
+		t.Fatalf("%d to undo", len(a.undo))
+	}
+	a.press("m")
+	check("m", "Mark a: page 1", 0, 1)
+	a.press("m")
+	check("m again", "Mark a removed", 0, 0)
+}
+
+// The error from the last tab's save reaches Run, as no tab is left to show
+// it; an earlier tab's shows in the next tab.
+func TestLastTabSaveError(t *testing.T) {
+	s := newTabs(t, config.Default(), "a.pdf", "b.pdf")
+	for _, a := range s.tabs {
+		a.store.file = filepath.Join(t.TempDir(), "gone", "a.json")
+	}
+	s.closeTab(0)
+	if !strings.HasPrefix(s.tabs[0].msg, "Place not saved: ") {
+		t.Fatalf("first tab: %q", s.tabs[0].msg)
+	}
+	s.closeTab(0)
+	if err := s.closeAll(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("last tab: %v", err)
+	}
+}

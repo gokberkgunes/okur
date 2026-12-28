@@ -24,16 +24,14 @@ func (a *App) saveMark() {
 	for i := range a.selection {
 		a.selection[i].ID = hex.EncodeToString(id[:])
 	}
-	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) { r.Highlights = append(r.Highlights, a.selection...) })
-	if err != nil {
-		a.msg = err.Error()
+	warn, ok := a.save(func(r *Record) { r.Highlights = append(r.Highlights, a.selection...) })
+	if !ok {
 		return
 	}
-	a.record = r
 	a.undo = append(a.undo, change{id: a.selection[0].ID, after: a.selection})
 	a.selection = nil
 	a.selectedID = ""
-	a.msg = "Highlight saved"
+	a.msg = "Highlight saved" + warn
 }
 func (a *App) markAt(page int, p pdf.Point) *Mark {
 	for i := len(a.record.Highlights) - 1; i >= 0; i-- {
@@ -59,7 +57,7 @@ func (a *App) markAt(page int, p pdf.Point) *Mark {
 }
 func (a *App) changeMark(key int) {
 	var before, after []Mark
-	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
+	warn, ok := a.save(func(r *Record) {
 		before = r.parts(a.selectedID)
 		if key == 'd' {
 			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == a.selectedID })
@@ -77,19 +75,17 @@ func (a *App) changeMark(key int) {
 		}
 		after = r.parts(a.selectedID)
 	})
-	if err != nil {
-		a.msg = err.Error()
+	if !ok {
 		return
 	}
-	a.record = r
 	if len(before) > 0 {
 		a.undo = append(a.undo, change{a.selectedID, key, before, after})
 	}
 	if key == 'd' {
 		a.selectedID = ""
-		a.msg = "Highlight deleted"
+		a.msg = "Highlight deleted" + warn
 	} else {
-		a.msg = "Highlight updated"
+		a.msg = "Highlight updated" + warn
 	}
 }
 
@@ -161,13 +157,11 @@ func (a *App) undoChange() {
 	}
 	c := a.undo[len(a.undo)-1]
 	done := false
-	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) { done = c.revert(r) })
-	if err != nil {
-		a.msg = err.Error()
+	warn, ok := a.save(func(r *Record) { done = c.revert(r) })
+	if !ok {
 		return
 	}
-	a.record = r
-	now := r.parts(c.id)
+	now := a.record.parts(c.id)
 	if !done {
 		if a.selectedID == c.id && len(now) > 0 {
 			a.note = now[0].Note
@@ -177,10 +171,10 @@ func (a *App) undoChange() {
 	}
 	a.undo = a.undo[:len(a.undo)-1]
 	a.selectedID = ""
-	a.msg = "Highlight removed"
+	a.msg = "Highlight removed" + warn
 	if len(now) > 0 {
 		a.selectedID, a.note = c.id, now[0].Note
-		a.msg = "Highlight restored"
+		a.msg = "Highlight restored" + warn
 	}
 }
 

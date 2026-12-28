@@ -156,7 +156,7 @@ func (a *App) refind() {
 	if moved+movedMarks == 0 {
 		return
 	}
-	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
+	warn, ok := a.save(func(r *Record) {
 		for i, m := range r.Highlights {
 			if c, ok := placed[key{m.ID, m.Text, m.Page}]; ok && m.Moved {
 				r.Highlights[i] = c
@@ -168,11 +168,9 @@ func (a *App) refind() {
 			}
 		}
 	})
-	if err != nil {
-		a.msg = err.Error()
+	if !ok {
 		return
 	}
-	a.record = r
 	a.refresh = true // refind runs while drawing: draw again to show them
 	var lost, found []string
 	for _, c := range []struct {
@@ -187,8 +185,8 @@ func (a *App) refind() {
 		}
 	}
 	if len(lost) > 0 {
-		a.msg = "Not found in this version: " + strings.Join(lost, ", ")
+		a.msg = "Not found in this version: " + strings.Join(lost, ", ") + warn
 	} else {
-		a.msg = "Found in this version: " + strings.Join(found, ", ")
+		a.msg = "Found in this version: " + strings.Join(found, ", ") + warn
 	}
 }
