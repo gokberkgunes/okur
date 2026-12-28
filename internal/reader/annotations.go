@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -29,7 +30,7 @@ func (a *App) saveMark() {
 		return
 	}
 	a.record = r
-	a.undo = append(a.undo, change{a.selection[0].ID, nil})
+	a.undo = append(a.undo, change{id: a.selection[0].ID, after: a.selection})
 	a.selection = nil
 	a.selectedID = ""
 	a.msg = "Highlight saved"
@@ -57,14 +58,9 @@ func (a *App) markAt(page int, p pdf.Point) *Mark {
 	return nil
 }
 func (a *App) changeMark(key int) {
-	var before []Mark
+	var before, after []Mark
 	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
-		before = nil
-		for _, m := range r.Highlights {
-			if m.ID == a.selectedID {
-				before = append(before, m)
-			}
-		}
+		before = r.parts(a.selectedID)
 		if key == 'd' {
 			r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == a.selectedID })
 			return
@@ -79,6 +75,7 @@ func (a *App) changeMark(key int) {
 				}
 			}
 		}
+		after = r.parts(a.selectedID)
 	})
 	if err != nil {
 		a.msg = err.Error()
@@ -86,7 +83,7 @@ func (a *App) changeMark(key int) {
 	}
 	a.record = r
 	if len(before) > 0 {
-		a.undo = append(a.undo, change{a.selectedID, before})
+		a.undo = append(a.undo, change{a.selectedID, key, before, after})
 	}
 	if key == 'd' {
 		a.selectedID = ""
@@ -96,36 +93,93 @@ func (a *App) changeMark(key int) {
 	}
 }
 
-// change is a highlight as it was before a change: all its parts, or none
-// if the change made it.
+// change is a change to a highlight: all its parts before it, none if the
+// change made it, and after it, none if the change deleted it. key is
+// changeMark's: 'e' changed only the note, 'c' only the color.
 type change struct {
-	id     string
-	before []Mark
+	id            string
+	key           int
+	before, after []Mark
+}
+
+// parts is every part of the highlight id, in the record's order.
+func (r *Record) parts(id string) []Mark {
+	var ms []Mark
+	for _, m := range r.Highlights {
+		if m.ID == id {
+			ms = append(ms, m)
+		}
+	}
+	return ms
+}
+
+// revert takes c back in r, or reports false and leaves r as it is when
+// another window has since changed what c changed. A note or a color goes
+// back alone, so the rest of the highlight stays as it is now.
+func (c change) revert(r *Record) bool {
+	same := func(now, after Mark) bool {
+		switch c.key {
+		case 'e':
+			return now.Note == after.Note
+		case 'c':
+			return now.Color == after.Color
+		}
+		return reflect.DeepEqual(now, after)
+	}
+	if !slices.EqualFunc(r.parts(c.id), c.after, same) {
+		return false
+	}
+	if c.key != 'e' && c.key != 'c' {
+		r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == c.id })
+		r.Highlights = append(r.Highlights, c.before...)
+		return true
+	}
+	part := 0
+	for i := range r.Highlights {
+		m := &r.Highlights[i]
+		if m.ID != c.id {
+			continue
+		}
+		if c.key == 'e' {
+			m.Note = c.before[part].Note
+		} else {
+			m.Color = c.before[part].Color
+		}
+		part++
+	}
+	return true
 }
 
 // undoChange takes back the last change to a highlight: a new one goes, a
 // deleted one comes back, a note or a color is as it was. Each undo goes
-// one change further back.
+// one change further back. One that another window's change stands in the
+// way of changes nothing and stays the next to undo.
 func (a *App) undoChange() {
 	if len(a.undo) == 0 {
 		a.msg = "Nothing to undo"
 		return
 	}
 	c := a.undo[len(a.undo)-1]
-	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) {
-		r.Highlights = slices.DeleteFunc(r.Highlights, func(m Mark) bool { return m.ID == c.id })
-		r.Highlights = append(r.Highlights, c.before...)
-	})
+	done := false
+	r, err := a.store.Save(a.l.place(a.zoom), func(r *Record) { done = c.revert(r) })
 	if err != nil {
 		a.msg = err.Error()
 		return
 	}
-	a.undo = a.undo[:len(a.undo)-1]
 	a.record = r
+	now := r.parts(c.id)
+	if !done {
+		if a.selectedID == c.id && len(now) > 0 {
+			a.note = now[0].Note
+		}
+		a.msg = "Not undone: another window changed this highlight"
+		return
+	}
+	a.undo = a.undo[:len(a.undo)-1]
 	a.selectedID = ""
 	a.msg = "Highlight removed"
-	if len(c.before) > 0 {
-		a.selectedID, a.note = c.id, c.before[0].Note
+	if len(now) > 0 {
+		a.selectedID, a.note = c.id, now[0].Note
 		a.msg = "Highlight restored"
 	}
 }
