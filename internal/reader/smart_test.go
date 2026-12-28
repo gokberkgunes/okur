@@ -2,6 +2,7 @@ package reader
 
 import (
 	"math"
+	"okur/internal/display"
 	"okur/internal/pdf"
 	"strings"
 	"testing"
@@ -126,5 +127,124 @@ func TestSmartJump(t *testing.T) {
 	a.index.text[3], a.index.lower[3] = "", ""
 	if !a.smartFollow(0, pdf.Point{X: 10 + 5*4, Y: 49}, false) || a.smart != nil || !strings.Contains(a.msg, "not found") {
 		t.Fatalf("missing target: %q", a.msg)
+	}
+}
+
+// A reference followed whose page's glyphs are not in yet is dropped by
+// Escape and by going elsewhere, not by a worker's reply or a scroll.
+func TestSmartJumpCancelled(t *testing.T) {
+	const x, y = 10 + 5*17, 25 // on "Figure 2"
+	setup := func(button int) (*App, result) {
+		a := refindApp(t, nil, []string{"Şekil: see Figure 2 here", "and Figure 9"}, []string{"plain"}, []string{"Figure 2: the wake."}, []string{"more"})
+		a.ready = true
+		r, _ := a.cache.get(textTask(2))
+		a.cache.drop(textTask(2))
+		click(a, button, x, y)
+		if a.smart == nil || a.smart.page != 2 {
+			t.Fatalf("not waiting: %+v, %q", a.smart, a.msg)
+		}
+		return a, r
+	}
+	key := func(k int) func(*App) {
+		return func(a *App) { a.handle(display.Event{Kind: display.Key, Key: k}) }
+	}
+	link := func(button int) func(*App) {
+		return func(a *App) {
+			r, _ := a.cache.get(textTask(0))
+			r.text.Links = []pdf.Link{{X0: 300, Y0: 0, X1: 350, Y1: 50, Page: 3}}
+			a.cache.add(r)
+			click(a, button, 310, 20)
+		}
+	}
+	for _, button := range []int{display.LeftButton, display.RightButton} {
+		for name, c := range map[string]struct {
+			do      func(*App)
+			history int
+			preview bool
+		}{
+			"escape":       {key(0xff1b), 0, false},
+			"next page":    {key('J'), 1, false},
+			"link":         {link(display.LeftButton), 1, false},
+			"link preview": {link(display.RightButton), 0, true},
+			"mark":         {func(a *App) { a.goMark(Bookmark{Page: 3}, true) }, 1, false},
+			"highlight": {func(a *App) {
+				a.goHighlight(highlight{Mark: Mark{Page: 3, Quads: []pdf.Quad{glyphs("x")[0].Quad}}})
+			}, 0, false},
+			"outline": {func(a *App) {
+				a.outline = []pdf.Entry{{Page: 3}}
+				a.panel.kind = outlinePanel
+				a.openEntry()
+			}, 1, false},
+			"back": {func(a *App) {
+				a.history = []Place{{Page: 3}}
+				a.visit(&a.history, &a.future)
+			}, 0, false},
+			"search":                   {func(a *App) { a.query = "wake"; a.find(1); a.found.show = false }, 0, false},
+			"reference with no target": {func(a *App) { click(a, display.LeftButton, 10+5*6, 37) }, 0, false},
+		} {
+			a, r := setup(button)
+			c.do(a)
+			scroll, history := a.l.scroll, len(a.history)
+			a.render.finish(r)
+			a.collect() // the glyphs come after all, and stay in the cache
+			a.landSmart()
+			if _, ok := a.text(2); !ok {
+				t.Errorf("%s: the glyphs were thrown away", name)
+			}
+			if a.smart != nil || a.l.scroll != scroll || len(a.history) != history || history != c.history || (a.preview != nil) != c.preview || c.preview && a.preview.Page != 3 {
+				t.Errorf("%s, button %d: %+v, scroll %v, was %v, history %v, preview %+v", name, button, a.smart, a.l.scroll, scroll, a.history, a.preview)
+			}
+		}
+
+		// A reply for another page and a scroll leave it waiting; it lands
+		// when its glyphs come.
+		a, r := setup(button)
+		other, _ := a.cache.get(textTask(1))
+		a.render.finish(other)
+		a.collect()
+		key('j')(a)
+		a.landSmart()
+		if a.smart == nil {
+			t.Fatal("dropped by a reply or a scroll")
+		}
+		a.render.finish(r)
+		a.collect()
+		a.landSmart()
+		preview := button == display.RightButton
+		if a.smart != nil || (a.preview != nil) != preview || (len(a.history) == 1) == preview {
+			t.Fatalf("button %d did not land: %+v, history %v, preview %+v", button, a.smart, a.history, a.preview)
+		}
+	}
+}
+
+// A search's hit that comes late does not drop a later reference.
+func TestLateHitKeepsSmartJump(t *testing.T) {
+	a := refindApp(t, nil, []string{"see Figure 2 here"}, []string{"a word"}, []string{"Figure 2: the wake."})
+	a.ready = true
+	hit, _ := a.cache.get(textTask(1))
+	a.cache.drop(textTask(1))
+	a.cache.drop(textTask(2))
+	a.query = "word"
+	a.find(1)
+	a.showHit() // waits for the glyphs
+	click(a, display.LeftButton, 10+5*5, 25)
+	a.cache.add(hit)
+	a.showHit()
+	if a.found.show || len(a.history) != 1 || a.smart == nil {
+		t.Fatalf("history %v, smart jump %+v", a.history, a.smart)
+	}
+}
+
+// The worker's search text finds the same references as the glyphs do, and
+// one that does not follow the glyphs is not trusted.
+func TestSmartFollowSearchText(t *testing.T) {
+	gs := glyphs("Şekil İçin, as the vege-", "tated Figure 2 shows")
+	good := pdf.SearchText(gs)
+	for _, search := range []string{good, "", "Figure 1", good[:9], strings.Replace(good, "2", "1", 1), good + " Figure 1"} {
+		a := refindApp(t, nil, []string{""}, []string{"Figure 1: a.", "Figure 2: b."})
+		a.cache.add(result{task: textTask(0), text: pdf.Text{Glyphs: gs, Search: search}})
+		if !a.smartFollow(0, pdf.Point{X: 10 + 5*8, Y: 37}, false) || a.smart == nil || a.smart.page != 1 || a.smart.start != strings.Index(a.index.text[1], "Figure 2") {
+			t.Errorf("%q: %+v, %q", search, a.smart, a.msg)
+		}
 	}
 }

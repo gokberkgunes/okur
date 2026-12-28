@@ -110,7 +110,7 @@ func (a *App) goPage(page int) {
 	a.future = nil
 	a.l.scroll = a.l.tops[page]
 	a.l.clamp()
-	a.preview = nil
+	a.preview, a.smart = nil, nil
 }
 func (a *App) visit(from, to *[]Place) {
 	if len(*from) == 0 {
@@ -123,7 +123,7 @@ func (a *App) visit(from, to *[]Place) {
 	a.zoom, a.rotation = p.Zoom, p.Rotation
 	a.l.rebuild(a.l.width, a.l.height, a.l.dpi, a.zoom, a.rotation)
 	a.restore(p)
-	a.preview = nil
+	a.preview, a.smart = nil, nil
 }
 func (a *App) normalKey(e display.Event) {
 	key := keyName(e)

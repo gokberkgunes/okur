@@ -238,6 +238,7 @@ func (a *App) next(dir int) {
 	}
 }
 func (a *App) seek(page, after, dir int) {
+	a.smart = nil
 	f := &a.found
 	f.from, f.after, f.dir, f.waiting = page, after, dir, true
 	a.settle()

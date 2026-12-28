@@ -58,8 +58,32 @@ func TestSearchLines(t *testing.T) {
 	// The hyphen left out is where the word goes on; a glyph past the end
 	// is at the end.
 	for g, want := range map[int]int{0: 0, 12: 12, 16: 16, 17: 16, 27: 26, 99: len(text)} {
-		if got := Offset(gs, g); got != want {
+		if _, got := (Text{Glyphs: gs}).SearchAt(g); got != want {
 			t.Errorf("glyph %d at %d, want %d", g, got, want)
 		}
+	}
+}
+
+// The worker's search text is used as it came, but only if it follows the
+// glyphs.
+func TestSearchAt(t *testing.T) {
+	gs := lines("Şekil 2 vege-", "tated İ")
+	want := SearchText(gs)
+	at := strings.Index(want, "tated")
+	for _, search := range []string{
+		want, "", want[:len(want)-1], want + "x", "S" + want[len("Ş"):],
+		strings.Replace(want, "2", "3", 1), want[:3], "Ş\xc5",
+	} {
+		text, got := Text{Glyphs: gs, Search: search}.SearchAt(13)
+		if text != want || got != at {
+			t.Errorf("%q: %q at %d, want %q at %d", search, text, got, want, at)
+		}
+	}
+	good := Text{Glyphs: gs, Search: want}
+	if n := testing.AllocsPerRun(10, func() { good.SearchAt(13) }); n > 0 {
+		t.Errorf("%v allocations with the text at hand", n)
+	}
+	if text, got := (Text{Search: "stray"}).SearchAt(0); text != "" || got != 0 {
+		t.Errorf("no glyphs: %q at %d", text, got)
 	}
 }

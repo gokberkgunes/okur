@@ -391,7 +391,8 @@ func (a *App) resolveOne(r ref, from int) (target, bool) {
 }
 
 // smartJump is a reference followed, waiting for its target page's glyphs
-// to know where on the page to go.
+// to know where on the page to go. Escape drops it, and so does going
+// elsewhere by hand; scrolling and zooming do not.
 type smartJump struct {
 	target
 	preview bool // show it in the lower half, not go there
@@ -409,11 +410,12 @@ func (a *App) smartFollow(page int, p pdf.Point, preview bool) bool {
 	if g < 0 || !inside(t.Glyphs[g].Quad, p, 1.5) {
 		return false
 	}
-	text := pdf.SearchText(t.Glyphs)
-	r, ok := findRef(text, pdf.Offset(t.Glyphs, g))
+	text, at := t.SearchAt(g)
+	r, ok := findRef(text, at)
 	if !ok {
 		return false
 	}
+	a.smart = nil // this one takes its place, found or not
 	to, ok := a.resolve(r, page)
 	if !ok {
 		a.msg = fmt.Sprintf("%s not found", text[r.start:r.end])

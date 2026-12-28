@@ -334,7 +334,7 @@ func (a *App) goHighlight(h highlight) bool {
 		a.selectedID = ""
 		return false
 	}
-	a.preview = nil
+	a.preview, a.smart = nil, nil
 	q := h.Quads[0]
 	pan := a.l.pan
 	a.l.anchor(h.Page, pdf.Point{X: q.UL.X, Y: top(h.Mark)}, float64(a.l.width)/2, float64(a.l.height)/4)

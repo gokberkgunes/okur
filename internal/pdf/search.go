@@ -76,20 +76,29 @@ func SearchLines(gs []Glyph) (string, []int32) {
 	return string(b), lines
 }
 
-// Offset is where glyph g is in SearchText(gs), in bytes: for a glyph left
-// out, a space or a hyphen at a line's end, where the text goes on.
-func Offset(gs []Glyph, g int) int {
-	at, found := 0, -1
-	walk(gs, func(r rune, i int) {
+// SearchAt is SearchText(t.Glyphs) and where glyph g is in it, in bytes: for
+// a glyph left out, a space or a hyphen at a line's end, where the text goes
+// on. It is t.Search, unless that is missing or does not follow the glyphs.
+func (t Text) SearchAt(g int) (string, int) {
+	at, found, same := 0, -1, true
+	walk(t.Glyphs, func(r rune, i int) {
 		if found < 0 && i >= g {
 			found = at
 		}
-		at += utf8.RuneLen(r)
+		n := utf8.RuneLen(r)
+		if same {
+			s, size := utf8.DecodeRuneInString(t.Search[at:])
+			same = s == r && size == n
+		}
+		at += n
 	})
 	if found < 0 {
-		return at
+		found = at
 	}
-	return found
+	if !same || at != len(t.Search) {
+		return SearchText(t.Glyphs), found
+	}
+	return t.Search, found
 }
 
 // Locate finds the glyphs of spans of SearchText(gs), given as byte offsets

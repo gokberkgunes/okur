@@ -368,6 +368,7 @@ func (a *App) openEntry() {
 			return
 		}
 		pan := a.l.pan
+		a.smart = nil
 		a.jump(e.Page, e.X, e.Y)
 		a.l.pan = pan
 		a.l.clamp()

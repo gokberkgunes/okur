@@ -141,7 +141,7 @@ func (a *App) goMark(b Bookmark, push bool) bool {
 		a.history = append(a.history, a.l.place(a.zoom))
 		a.future = nil
 	}
-	a.preview = nil
+	a.preview, a.smart = nil, nil
 	p := pdf.Point{X: float32(b.X), Y: float32(b.Y)}
 	if !b.marksLine() {
 		a.l.anchor(b.Page, p, float64(a.l.width)/2, 0)

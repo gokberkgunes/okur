@@ -12,6 +12,8 @@ import (
 	"okur/internal/pdf"
 )
 
+// jump goes to a place and keeps the way back. It leaves a.smart alone: a
+// search's hit may come while a later reference waits.
 func (a *App) jump(page int, x, y float32) {
 	a.history = append(a.history, a.l.place(a.zoom))
 	a.future = nil
@@ -216,6 +218,7 @@ func (a *App) handle(e display.Event) {
 				a.win.Select(text)
 			}
 		case a.right && l != nil && l.Page >= 0:
+			a.smart = nil
 			a.preview, a.previewAbove = l, false // where the link goes, in the lower half
 		case a.right && l != nil:
 			a.msg = l.URI
@@ -229,6 +232,7 @@ func (a *App) handle(e display.Event) {
 			a.note = m.Note
 			a.msg = "e note  c color  dh delete"
 		case l != nil && l.Page >= 0:
+			a.smart = nil
 			a.jump(int(l.Page), l.X, l.Y)
 		case l != nil:
 			a.follow(l.URI)
@@ -281,7 +285,7 @@ func (a *App) key(e display.Event) {
 		a.editingNote = false
 		a.editing = false
 		a.found = finder{}
-		a.preview = nil
+		a.preview, a.smart = nil, nil
 		a.selection = nil
 		a.msg = ""
 		a.digits = ""
