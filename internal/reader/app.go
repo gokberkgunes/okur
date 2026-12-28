@@ -108,9 +108,10 @@ type App struct {
 	lastX, lastY             float64
 	area, right              bool // a box selection; started by the right button
 	preview                  *pdf.Link
-	hover                    *pdf.Link // the link under the pointer
-	dark                     bool      // dark pages
-	refound                  bool      // highlights from an earlier version were sought
+	hover                    *pdf.Link  // the link under the pointer
+	dark                     bool       // dark pages
+	refound                  bool       // highlights from an earlier version were sought
+	finding                  *refinding // while they are
 	panel                    panel
 	outline                  []pdf.Entry
 	outlined                 bool // the outline has come
@@ -140,7 +141,7 @@ type App struct {
 	seenAt                   time.Time   // when the view came to the place last seen
 	placeKnown               bool        // saved and seen are set
 	saveErr                  string      // why the place is not saved, as the status line said it
-	saveTimer                *time.Timer // wakes the loop to save the place
+	saveTimer                *time.Timer // wakes the loop to save
 	font                     *font.Font
 	path                     string   // the document's absolute path, the tab's name
 	file                     *os.File // the document, for workers started later
@@ -194,16 +195,12 @@ func (a *App) savePlace(now time.Time, wake func()) {
 		a.seen = p // back where it was saved
 	case p != a.seen:
 		a.seen, a.seenAt = p, now
-		if a.saveTimer == nil {
-			a.saveTimer = time.AfterFunc(saveDelay, wake)
-		} else {
-			a.saveTimer.Reset(saveDelay)
-		}
+		a.wakeLater(wake)
 	case now.Sub(a.seenAt) >= saveDelay:
 		_, err := a.store.Save(p, nil)
 		if !published(err) {
 			a.seenAt = now
-			a.saveTimer.Reset(saveDelay)
+			a.wakeLater(wake)
 			if a.saveErr == "" {
 				a.saveErr = placeError(err).Error()
 				a.msg, a.dirty = a.saveErr, true
@@ -218,6 +215,16 @@ func (a *App) savePlace(now time.Time, wake func()) {
 		if err != nil {
 			a.msg, a.dirty = placeError(err).Error(), true
 		}
+	}
+}
+
+// wakeLater calls wake after saveDelay, once, however often it is asked to
+// meanwhile.
+func (a *App) wakeLater(wake func()) {
+	if a.saveTimer == nil {
+		a.saveTimer = time.AfterFunc(saveDelay, wake)
+	} else {
+		a.saveTimer.Reset(saveDelay)
 	}
 }
 
@@ -253,6 +260,9 @@ func (a *App) collect() {
 	for _, r := range a.render.collect() {
 		page := int(r.task.tile.Page)
 		var pageErr pdf.PageError
+		if a.finding != nil && r.task.text && (r.err == nil || errors.As(r.err, &pageErr)) {
+			a.finding.place(page, r.text.Glyphs, r.err)
+		}
 		switch {
 		case r.task.index && (r.err == nil || errors.As(r.err, &pageErr)):
 			a.indexPage(page, r.text.Search, r.text.Lines) // redraws only for a search

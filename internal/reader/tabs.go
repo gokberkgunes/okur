@@ -149,6 +149,7 @@ func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cf
 		}
 		for _, t := range s.tabs {
 			t.collect() // the tabs not shown render what they planned
+			t.saveFound(time.Now(), win.Wake)
 		}
 	arrived:
 		for {
