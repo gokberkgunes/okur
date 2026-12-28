@@ -29,9 +29,10 @@ test: protocols
 	CGO_ENABLED=1 $(GO) test ./...
 
 # How fast pages appear and search finds: make speed, or
-# make speed PDF="a.pdf b.pdf" WORKERS=2.
+# make speed PDF="a.pdf b.pdf" WORKERS=2, or on other generated papers:
+# make speed PAPER="scan alpha vector long".
 speed: protocols
-	CGO_ENABLED=1 OKUR_SPEED=1 OKUR_SPEED_PDF="$(abspath $(PDF))" OKUR_SPEED_WORKERS="$(WORKERS)" $(GO) test -count=1 -v -run 'TestSpeed$$' ./internal/reader/
+	CGO_ENABLED=1 OKUR_SPEED=1 OKUR_SPEED_PDF="$(abspath $(PDF))" OKUR_SPEED_PAPER="$(PAPER)" OKUR_SPEED_WORKERS="$(WORKERS)" $(GO) test -count=1 -v -run 'TestSpeed$$' ./internal/reader/
 
 # install only copies. Build first with make.
 install:

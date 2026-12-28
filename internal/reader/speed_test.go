@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"okur/internal/config"
 	"okur/internal/pdf"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,28 +27,46 @@ import (
 //
 //	make speed                          a generated two-column paper
 //	make speed PDF="a.pdf b.pdf"        your papers
+//	make speed PAPER="scan alpha"       other generated papers, see papers
 //	make speed WORKERS=1                 another number of workers
+//
+// The times are simulated: they end at the display's next refresh after the
+// frame was drawn. The compositor and the real screen are not measured.
 //
 // It fails if a page is ever drawn half-way, or if a page reached at reading
 // pace is not whole on the first frame.
 func TestSpeed(t *testing.T) {
-	papers := strings.Fields(os.Getenv("OKUR_SPEED_PDF"))
-	if len(papers) == 0 {
+	paths, names := strings.Fields(os.Getenv("OKUR_SPEED_PDF")), strings.Fields(os.Getenv("OKUR_SPEED_PAPER"))
+	if len(paths)+len(names) == 0 {
 		if os.Getenv("OKUR_SPEED") == "" {
 			t.Skip("make speed runs this")
 		}
-		path := filepath.Join(t.TempDir(), "generated.pdf")
-		if err := os.WriteFile(path, generatedPaper(12), 0600); err != nil {
+		names = []string{"generated"}
+	}
+	for _, name := range names {
+		p, ok := papers[name]
+		if !ok {
+			t.Fatalf("no paper %q: there are generated, scan, alpha, vector and long", name)
+		}
+		path := filepath.Join(t.TempDir(), name+".pdf")
+		if err := os.WriteFile(path, p.write(p.pages), 0600); err != nil {
 			t.Fatal(err)
 		}
-		papers = []string{path}
+		paths = append(paths, path)
 	}
-	for _, path := range papers {
+	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) { speed(t, path) })
 	}
 }
 
 const frame = time.Second / 60 // a vsync every 16.7 ms
+
+// nextRefresh is when a frame finished at done reaches the screen: the first
+// refresh after it, counted from the one at vsync. A frame finished right on a
+// refresh waits for the next.
+func nextRefresh(vsync, done time.Time) time.Time {
+	return vsync.Add((done.Sub(vsync)/frame + 1) * frame)
+}
 
 // The window: 1056x1066 with a 22-pixel status line, at scale 1.
 const speedW, speedH = 1056, 1066
@@ -97,6 +120,7 @@ type speedRun struct {
 	c       canvas
 	wake    chan struct{}
 	draws   int
+	crossed int           // draws that a refresh passed by
 	drawing time.Duration // spent in draw
 	vsync   time.Time     // frames reach the screen at vsync + k frames
 	pending time.Time     // when the last frame reaches the screen
@@ -119,9 +143,13 @@ func (r *speedRun) frame(deadline time.Time) bool {
 		if r.a.dirty && !now.Before(r.pending) {
 			r.a.draw(r.c, 1)
 			r.draws++
-			r.drawing += time.Since(now)
+			done := time.Now()
+			r.drawing += done.Sub(now)
 			r.a.dirty, r.a.refresh = r.a.refresh, false
-			r.pending = r.vsync.Add((now.Sub(r.vsync)/frame + 1) * frame)
+			r.pending = nextRefresh(r.vsync, done)
+			if r.pending.After(nextRefresh(r.vsync, now)) {
+				r.crossed++
+			}
 			return true
 		}
 		if !now.Before(deadline) {
@@ -246,14 +274,18 @@ func speed(t *testing.T, path string) {
 	pages := len(r.a.l.sizes)
 
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "\n%s: %d pages, %d workers, window %dx%d, 60 Hz\n", filepath.Base(path), pages, n, speedW, speedH-21)
-	fmt.Fprintf(&out, "%-12s %-40s %s\n", "action", "ms until whole on screen, each press", "frames not whole, half-drawn")
+	fmt.Fprintf(&out, "\n%s: %d pages, %d workers, window %dx%d at scale 1, 60 Hz simulated, %s\n", filepath.Base(path), pages, n, speedW, speedH-21, runtime.Version())
+	fmt.Fprintf(&out, "%-12s %-40s %-7s %s\n", "action", "ms from input to whole frame, each press", "median", "frames not whole, half-drawn")
 	row := func(name string, took []time.Duration, notWhole, half int) {
 		var s []string
 		for _, d := range took {
 			s = append(s, fmt.Sprint(d.Milliseconds()))
 		}
-		fmt.Fprintf(&out, "%-12s %-40s %d, %d\n", name, strings.Join(s, " "), notWhole, half)
+		mid := "-"
+		if len(took) > 0 {
+			mid = fmt.Sprint(median(took).Milliseconds())
+		}
+		fmt.Fprintf(&out, "%-12s %-40s %-7s %d, %d\n", name, strings.Join(s, " "), mid, notWhole, half)
 		if half > 0 {
 			t.Errorf("%s: %d frames showed a page drawn half-way", name, half)
 		}
@@ -376,13 +408,35 @@ func speed(t *testing.T, path string) {
 	row("find, cold", []time.Duration{took}, 0, half)
 	fmt.Fprintf(&out, "%-12s right after opening; the index took %d ms after opening, alone\n", "", r.indexed.Sub(start).Milliseconds())
 
-	fmt.Fprintf(&out, "window: %d frames drawn, %.2f ms each\n", r.draws, ms(r.drawing, r.draws))
+	fmt.Fprintf(&out, "window: %d frames drawn, %.2f ms each; %d missed a refresh while drawn\n", r.draws, ms(r.drawing, r.draws), r.crossed)
 	work.mu.Lock()
-	fmt.Fprintf(&out, "workers: %d tiles, %.2f ms each; %d page texts, %.2f ms each; %d pages indexed, %.2f ms each\n", work.tiles, ms(work.tileTime, work.tiles), work.texts, ms(work.textTime, work.texts), work.indexed, ms(work.indexTime, work.indexed))
+	fmt.Fprintf(&out, "time inside worker calls, not from input: %d tiles, %.2f ms each; %d page texts, %.2f ms each; %d pages indexed, %.2f ms each\n", work.tiles, ms(work.tileTime, work.tiles), work.texts, ms(work.textTime, work.texts), work.indexed, ms(work.indexTime, work.indexed))
 	work.mu.Unlock()
 	fmt.Print(out.String())
 }
+
+// median is the middle one, or the later of the middle two; 0 for none.
+func median(d []time.Duration) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
+	d = slices.Sorted(slices.Values(d))
+	return d[len(d)/2]
+}
 func ms(d time.Duration, n int) float64 { return float64(d.Microseconds()) / 1000 / float64(max(n, 1)) }
+
+// papers are what make speed can write itself. All but the first are asked for
+// with PAPER, as they are slow.
+var papers = map[string]struct {
+	pages int
+	write func(pages int) []byte
+}{
+	"generated": {12, generatedPaper},
+	"scan":      {12, scanPaper},
+	"alpha":     {12, alphaPaper},
+	"vector":    {12, vectorPaper},
+	"long":      {600, generatedPaper},
+}
 
 // generatedPaper writes a two-column paper: dense text on every page and a
 // plot of many short lines on every other one, so rendering costs show.
@@ -390,9 +444,7 @@ func generatedPaper(pages int) []byte {
 	seed := uint32(1)
 	random := func(n int) int { seed = seed*1664525 + 1013904223; return int(seed>>8) % n }
 	words := strings.Fields("flow vegetation turbulent boundary layer velocity the of and in drag canopy wake shear stress measured model patch channel sediment a to with is")
-	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>"}
-	var kids []string
-	for p := range pages {
+	return paper(pages, nil, func(p int) (string, string) {
 		var s strings.Builder
 		s.WriteString("BT /T 9 Tf 10.5 TL\n")
 		for col := range 2 {
@@ -417,8 +469,83 @@ func generatedPaper(pages int) []byte {
 			}
 			s.WriteString("S\n")
 		}
-		content := s.String()
-		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /T 3 0 R >> >> /Contents %d 0 R >>", len(objs)+2),
+		return "", s.String()
+	})
+}
+
+// scanPaper writes pages that are one gray 200 dpi JPEG each, with no text.
+func scanPaper(pages int) []byte {
+	const w, h = 1700, 2200
+	seed := uint32(1)
+	random := func(n int) int { seed = seed*1664525 + 1013904223; return int(seed>>8) % n }
+	var images []string
+	for range pages {
+		img := image.NewGray(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				ink := x > 150 && x < w-150 && y > 150 && y < h-150 && y%30 < 18 && x/7*7919%5 > 1 && (x+y/4)%7 < 4
+				shade := 225 + random(20)
+				if ink {
+					shade = 30 + random(40)
+				}
+				img.SetGray(x, y, color.Gray{Y: uint8(shade)})
+			}
+		}
+		var b bytes.Buffer
+		if err := jpeg.Encode(&b, img, nil); err != nil {
+			panic(err)
+		}
+		images = append(images, fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n%s\nendstream", w, h, b.Len(), b.String()))
+	}
+	return paper(pages, images, func(p int) (string, string) {
+		return fmt.Sprintf(" /XObject << /I %d 0 R >>", 4+p), "q 612 0 0 792 0 0 cm /I Do Q\n"
+	})
+}
+
+// alphaPaper writes text under many see-through shapes, half of them blended.
+func alphaPaper(pages int) []byte {
+	seed := uint32(1)
+	random := func(n int) int { seed = seed*1664525 + 1013904223; return int(seed>>8) % n }
+	states := []string{"<< /Type /ExtGState /ca 0.3 >>", "<< /Type /ExtGState /ca 0.5 /BM /Multiply >>"}
+	return paper(pages, states, func(p int) (string, string) {
+		var s strings.Builder
+		s.WriteString("BT /T 12 Tf 14 TL 54 740 Td\n")
+		for range 48 {
+			s.WriteString("(measured shear stress under the canopy, layer over layer over layer) Tj T*\n")
+		}
+		s.WriteString("ET\n")
+		for i := range 60 {
+			x, y, w := random(400), random(550), 80+random(130)
+			fmt.Fprintf(&s, "/G%d gs 0.%d 0.%d 0.%d rg %d %d m %d %d %d %d %d %d c h f\n", i%2, random(10), random(10), random(10), x, y, x, y+w, x+w, y+w, x+w, y)
+		}
+		return " /ExtGState << /G0 4 0 R /G1 5 0 R >>", s.String()
+	})
+}
+
+// vectorPaper writes a map on every page: thousands of small filled and
+// outlined shapes.
+func vectorPaper(pages int) []byte {
+	seed := uint32(1)
+	random := func(n int) int { seed = seed*1664525 + 1013904223; return int(seed>>8) % n }
+	return paper(pages, nil, func(p int) (string, string) {
+		var s strings.Builder
+		s.WriteString("0.3 w\n")
+		for range 8000 {
+			x, y := 40+random(520), 40+random(700)
+			fmt.Fprintf(&s, "0.%d 0.%d 0.%d rg %d %d m %d %d l %d %d l %d %d l b\n", random(10), random(10), random(10), x, y, x+random(12), y+random(12), x+random(12), y-random(12), x-random(12), y-random(12))
+		}
+		return "", s.String()
+	})
+}
+
+// paper writes a PDF of letter pages. extra are objects from number 4 on;
+// page gives a page's resources besides the font /T, and its content.
+func paper(pages int, extra []string, page func(p int) (resources, content string)) []byte {
+	objs := append([]string{"<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>"}, extra...)
+	var kids []string
+	for p := range pages {
+		resources, content := page(p)
+		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /T 3 0 R >>%s >> /Contents %d 0 R >>", resources, len(objs)+2),
 			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content))
 		kids = append(kids, fmt.Sprintf("%d 0 R", len(objs)-1))
 	}
