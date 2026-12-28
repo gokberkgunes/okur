@@ -324,7 +324,7 @@ func (a *App) panelAction(action string, count int, numbered bool) {
 				a.changeMark('d')
 			}
 		case tabsPanel:
-			if fs := a.tabsFound(); p.at < len(fs) {
+			if fs := a.tabsFound(); p.at >= 0 && p.at < len(fs) {
 				a.closing = fs[p.at].tab + 1 // the window closes it
 			}
 			return
@@ -373,7 +373,7 @@ func (a *App) openEntry() {
 		a.l.clamp()
 	case tabsPanel:
 		fs := a.tabsFound()
-		if a.panel.at >= len(fs) {
+		if a.panel.at < 0 || a.panel.at >= len(fs) {
 			return
 		}
 		a.tab = fs[a.panel.at].tab + 1 // the window shows it

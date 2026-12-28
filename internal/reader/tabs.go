@@ -216,8 +216,17 @@ func (s *session) add(d *Doc) (ok bool, err error) {
 	a.path, a.file = d.Path, d.file
 	a.stop = a.render.start(d.client, func() (worker, error) { return d.open() }, s.cfg.Workers, s.win.Wake)
 	s.tabs = append(s.tabs, a)
+	s.moved()
 	s.show(len(s.tabs) - 1)
 	return true, nil
+}
+
+// moved forgets where the names were and the one held, once a tab is added
+// or gone: several events can come before the next frame, and an old index
+// may be another tab's. The pages' rows stay until that frame.
+func (s *session) moved() {
+	s.bars.tabs = nil
+	s.press = -1
 }
 
 func (s *session) show(i int) {
@@ -247,6 +256,7 @@ func (a *App) close() error {
 func (s *session) closeTab(i int) {
 	err := s.tabs[i].close()
 	s.tabs = append(s.tabs[:i], s.tabs[i+1:]...)
+	s.moved()
 	if len(s.tabs) == 0 {
 		return
 	}

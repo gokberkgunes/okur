@@ -107,9 +107,9 @@ func (a *App) tabsKey(e display.Event) {
 	case action == "up":
 		p.at = max(0, p.at-1)
 	case action == "down":
-		p.at = min(n-1, p.at+1)
+		p.at = max(0, min(n-1, p.at+1)) // 0 when nothing matches
 	case action == "close":
-		if fs := a.tabsFound(); p.at < len(fs) {
+		if fs := a.tabsFound(); p.at >= 0 && p.at < len(fs) {
 			a.closing = fs[p.at].tab + 1 // the window closes it
 		}
 	case action == "hide":

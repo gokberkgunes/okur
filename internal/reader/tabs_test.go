@@ -213,6 +213,103 @@ func TestTabsList(t *testing.T) {
 	}
 }
 
+// redraw paints s again, as Run does after a batch of events.
+func redraw(s *session) {
+	s.draw(canvas{make([]uint32, 300*400), 300, 400}, 1)
+}
+
+// nameAt is the middle of tab i's name in the last frame.
+func nameAt(s *session, i int) (x, y float64) {
+	b := s.bars
+	return float64(b.tabs[i][0]+b.tabs[i][1]) / 2, float64(b.tabY + b.bar/2)
+}
+
+// Keys on a tabs list with no match do nothing, all before a redraw.
+func TestTabsListNoMatch(t *testing.T) {
+	const tab, down, enter, del, back = 0xff09, 0xff54, 0xff0d, 0xffff, 0xff08
+	for _, last := range []int{enter, del} {
+		s := newTabs(t, config.Default(), "a.pdf", "b.pdf", "c.pdf")
+		for _, k := range []int{tab, 'z', down, last} {
+			e := display.Event{Kind: display.Key, Key: k, Y: 100}
+			if k < 0xff00 {
+				e.Text = rune(k)
+			}
+			s.handle(e)
+		}
+		a := s.tabs[0]
+		if len(s.tabs) != 3 || s.at != 0 || a.panel.kind != tabsPanel || a.panel.at != 0 {
+			t.Fatalf("key %#x: tabs %v, at %d, panel %+v", last, names(s), s.at, a.panel)
+		}
+		// The list still works once something matches again.
+		for _, k := range []int{back, down, enter} {
+			s.handle(display.Event{Kind: display.Key, Key: k, Y: 100})
+		}
+		if s.at != 1 {
+			t.Fatalf("Down, Return after BackSpace: tab %d", s.at)
+		}
+	}
+}
+
+// A second middle press before the redraw closes nothing: the names it
+// would hit are the last frame's.
+func TestMiddlePressTwice(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		i     int
+		left  string
+	}{
+		{[]string{"a.pdf", "b.pdf"}, 1, "[a.pdf]"},
+		{[]string{"a.pdf", "b.pdf", "c.pdf"}, 1, "[a.pdf c.pdf]"},
+	} {
+		s := newTabs(t, config.Default(), c.names...)
+		top, bottom := s.bars.top, s.bars.bottom
+		x, y := nameAt(s, c.i)
+		for range 2 {
+			s.handle(display.Event{Kind: display.Press, Key: display.MiddleButton, X: x, Y: y})
+			s.handle(display.Event{Kind: display.Release, Key: display.MiddleButton, X: x, Y: y})
+		}
+		if got := fmt.Sprint(names(s)); got != c.left {
+			t.Fatalf("two middle presses on %s: %s left, want %s", c.names[c.i], got, c.left)
+		}
+		if s.bars.top != top || s.bars.bottom != bottom {
+			t.Fatalf("the pages' rows moved before a redraw: %+v", s.bars)
+		}
+		redraw(s)
+		if len(s.tabs) > 1 { // the new names take clicks
+			clickTab(s, 0, display.LeftButton)
+			if s.at != 0 {
+				t.Fatalf("a click after the redraw shows tab %d", s.at)
+			}
+		}
+	}
+}
+
+// Closing a tab while its name is held drops the drag: a release outside
+// does not detach the tab that took its place. A drag after the redraw does
+// detach.
+func TestCloseWhileDragged(t *testing.T) {
+	for _, i := range []int{1, 2} {
+		s := newTabs(t, config.Default(), "a.pdf", "b.pdf", "c.pdf")
+		x, y := nameAt(s, i)
+		s.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: x, Y: y})
+		s.handle(display.Event{Kind: display.Key, Key: 'q', Text: 'q', Y: 100})
+		s.handle(display.Event{Kind: display.Release, Key: display.LeftButton, X: -50, Y: 100})
+		want := []string{"[a.pdf c.pdf]", "[a.pdf b.pdf]"}[i-1]
+		if got := fmt.Sprint(names(s)); got != want || s.press != -1 {
+			t.Fatalf("tab %d closed while held: %s left, want %s; press %d", i, got, want, s.press)
+		}
+		redraw(s)
+		x, y = nameAt(s, 1)
+		s.handle(display.Event{Kind: display.Press, Key: display.LeftButton, X: x, Y: y})
+		s.handle(display.Event{Kind: display.Motion, X: -50, Y: 100})
+		// The new window is this test binary, which exits at --new.
+		s.handle(display.Event{Kind: display.Release, Key: display.LeftButton, X: -50, Y: 100})
+		if got := fmt.Sprint(names(s)); got != "[a.pdf]" {
+			t.Fatalf("a drag after the redraw: %s left (%s)", got, s.tabs[s.at].msg)
+		}
+	}
+}
+
 func TestFuzzy(t *testing.T) {
 	for _, c := range []struct {
 		query, name string
