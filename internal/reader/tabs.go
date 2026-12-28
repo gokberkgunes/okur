@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -48,7 +49,7 @@ func OpenDoc(path string) (*Doc, error) {
 		s, r, err := OpenStore(f, path)
 		d.loaded <- stored{s, r, err}
 	}()
-	if d.client, err = pdf.Open(f); err != nil {
+	if d.client, err = pdf.Open(context.Background(), f); err != nil {
 		<-d.loaded // the hash reads f
 		f.Close()
 		return nil, err
@@ -80,9 +81,10 @@ func (d *Doc) Close() {
 	d.file.Close()
 }
 
-// open starts another worker, unlocked with the password the first took.
-func (d *Doc) open() (*pdf.Client, error) {
-	c, err := pdf.Open(d.file)
+// open starts another worker, unlocked with the password the first took. The
+// end of ctx kills it, also while it opens.
+func (d *Doc) open(ctx context.Context) (*pdf.Client, error) {
+	c, err := pdf.Open(ctx, d.file)
 	if err == nil && c.Locked {
 		if err = c.Unlock(d.password); err != nil {
 			c.Close()
@@ -215,7 +217,7 @@ func (s *session) add(d *Doc) (ok bool, err error) {
 	a := newApp(d.client.Pages, st.store, st.record, s.cfg)
 	a.win, a.cfgPath, a.cfgSeen, a.font = s.win, s.cfgPath, s.cfgSeen, s.font
 	a.path, a.file = d.Path, d.file
-	a.stop = a.render.start(d.client, func() (worker, error) { return d.open() }, s.cfg.Workers, s.win.Wake)
+	a.stop = a.render.start(d.client, func(ctx context.Context) (worker, error) { return d.open(ctx) }, s.cfg.Workers, s.win.Wake)
 	s.tabs = append(s.tabs, a)
 	s.moved()
 	s.show(len(s.tabs) - 1)

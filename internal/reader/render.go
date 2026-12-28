@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"okur/internal/pdf"
 	"slices"
@@ -16,7 +17,8 @@ type source interface {
 }
 type worker interface {
 	source
-	Close()
+	Kill()  // fails the call under way, from any goroutine
+	Close() // kills it and waits for its end
 }
 
 // restarts is how many times a worker that dies is replaced in its slot.
@@ -25,82 +27,56 @@ const restarts = 3
 // start feeds the renderer from first at once, and from n-1 more workers as
 // open starts them, in the background so the first frame does not wait. A
 // worker that dies is closed and another opened in its place, up to
-// restarts times; the UI hears of it only when no worker is left. The
-// returned stop ends rendering and closes every worker.
-func (r *renderer) start(first worker, open func() (worker, error), n int, wake func()) (stop func()) {
-	var mu sync.Mutex
+// restarts times; the UI hears of it only when no worker is left, nor one
+// still opening. The returned stop ends rendering, cancels the opens and
+// kills the workers; it returns once all are closed, so the document's file
+// may be closed then.
+func (r *renderer) start(first worker, open func(context.Context) (worker, error), n int, wake func()) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
-	all := map[worker]bool{}
-	closed := false
-	// keep holds w for stop to close; false once stopping.
-	keep := func(w worker) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		if closed {
-			return false
-		}
-		all[w] = true
-		return true
-	}
-	// slot runs w and, as each dies, the worker opened in its place.
+	running.Add(n)
+	r.mu.Lock()
+	r.slots = n
+	r.mu.Unlock()
+	// slot runs w and, as each dies, the worker opened in its place. It alone
+	// closes them; stop only kills.
 	slot := func(w worker) {
-		defer running.Done()
 		for tries := 0; ; tries++ {
+			release := context.AfterFunc(ctx, w.Kill)
 			err := r.run(w, wake)
-			if err == nil {
-				return // stopped: stop closes w
-			}
-			mu.Lock()
-			delete(all, w)
-			mu.Unlock()
+			release()
 			w.Close()
-			if tries == restarts {
+			if err == nil || tries == restarts {
 				r.gone(err, wake)
 				return
 			}
 			// Only the error tells: a nil client in next is not a nil worker.
-			next, openErr := open()
+			next, openErr := open(ctx)
 			if openErr != nil {
 				r.gone(err, wake)
-				return
-			}
-			if !keep(next) {
-				next.Close()
-				r.gone(nil, wake)
 				return
 			}
 			w = next
 		}
 	}
-	add := func(w worker) {
-		if !keep(w) {
-			w.Close()
-			return
-		}
-		r.mu.Lock()
-		r.slots++
-		r.mu.Unlock()
-		running.Add(1)
-		go slot(w)
-	}
-	add(first)
+	go func() {
+		defer running.Done()
+		slot(first)
+	}()
 	for range n - 1 {
 		go func() {
-			if w, err := open(); err == nil {
-				add(w)
+			defer running.Done()
+			w, err := open(ctx)
+			if err != nil {
+				r.gone(err, wake)
+				return
 			}
+			slot(w)
 		}()
 	}
 	return func() {
-		mu.Lock()
-		closed = true
-		mu.Unlock()
-		r.stop()
-		mu.Lock()
-		for w := range all {
-			w.Close()
-		}
-		mu.Unlock()
+		r.stop() // first: a worker killed after it is no death
+		cancel()
 		running.Wait()
 	}
 }
@@ -115,7 +91,7 @@ type renderer struct {
 	running map[task]bool
 	done    []result
 	workers int          // workers taking tasks
-	slots   int          // workers, and their places while a new one opens
+	slots   int          // workers, and the places of those opening
 	tries   map[task]int // the workers each task has killed
 	stopped bool
 }
@@ -191,7 +167,7 @@ func (r *renderer) finishLocked(res result) {
 }
 
 // gone ends a worker's slot. With none left, the UI hears why: err, the
-// last worker's failure, or nil when stopping.
+// last failure, or nil when stopping.
 func (r *renderer) gone(err error, wake func()) {
 	r.mu.Lock()
 	r.slots--

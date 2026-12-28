@@ -1,10 +1,12 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"okur/internal/config"
 	"okur/internal/display"
 	"okur/internal/pdf"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -185,6 +187,7 @@ func (s *lockedSource) Render(t pdf.Tile) ([]uint32, error) {
 }
 func (s *lockedSource) Text(int) (pdf.Text, error)   { return pdf.Text{}, nil }
 func (s *lockedSource) Search(int) (pdf.Text, error) { return pdf.Text{}, nil }
+func (s *lockedSource) Kill()                        {}
 func (s *lockedSource) Close()                       {}
 
 // Three workers share the plan: everything gets rendered, nothing twice, and
@@ -194,7 +197,7 @@ func TestWorkersShareThePlan(t *testing.T) {
 	a := newApp([]pdf.Size{{W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}, {W: 612, H: 792}}, Store{}, Record{}, config.Default())
 	c := canvas{make([]uint32, 900*720), 900, 720}
 	woke := make(chan struct{}, 1)
-	stop := a.render.start(src, func() (worker, error) { return src, nil }, 3, func() {
+	stop := a.render.start(src, func(context.Context) (worker, error) { return src, nil }, 3, func() {
 		select {
 		case woke <- struct{}{}:
 		default:
@@ -312,7 +315,7 @@ func (s *dyingSource) Render(t pdf.Tile) ([]uint32, error) {
 // renderPages renders a tile of each of four pages with one worker slot,
 // first and then those open gives, and returns each page's error; -1 holds
 // the error the UI hears when no worker is left.
-func renderPages(t *testing.T, first worker, open func() (worker, error)) map[int32]error {
+func renderPages(t *testing.T, first worker, open func(context.Context) (worker, error)) map[int32]error {
 	t.Helper()
 	r := newRenderer()
 	woke := make(chan struct{}, 1)
@@ -352,38 +355,41 @@ func renderPages(t *testing.T, first worker, open func() (worker, error)) map[in
 func TestWorkersDie(t *testing.T) {
 	shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
 	opens := 0
-	healthy := func() (worker, error) { opens++; return &dyingSource{lockedSource: shared, die: -1}, nil }
+	healthy := func(context.Context) (worker, error) {
+		opens++
+		return &dyingSource{lockedSource: shared, die: -1}, nil
+	}
 	got := renderPages(t, &dyingSource{lockedSource: shared, die: 1}, healthy)
 	if len(got) != 4 || got[0] != nil || got[1] != nil || got[2] != nil || got[3] != nil || opens != 1 {
 		t.Fatalf("one death: %v, %d opened", got, opens)
 	}
 	opens = 0
-	dying := func() (worker, error) { opens++; return &dyingSource{lockedSource: shared, die: 1}, nil }
+	dying := func(context.Context) (worker, error) { opens++; return &dyingSource{lockedSource: shared, die: 1}, nil }
 	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, dying)
 	var pageErr pdf.PageError
 	if !errors.As(got[1], &pageErr) || !strings.Contains(got[1].Error(), "twice") || got[0] != nil || got[2] != nil || got[3] != nil || opens != 2 {
 		t.Fatalf("a page that kills workers: %v, %d opened", got, opens)
 	}
-	none := func() (worker, error) { return nil, errors.New("no more") }
+	none := func(context.Context) (worker, error) { return nil, errors.New("no more") }
 	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, none)
 	if got[-1] == nil || got[-1].Error() != "worker gone" {
 		t.Fatalf("no worker left: %v", got)
 	}
 	// As Doc.open fails: its nil client in a worker is not a nil worker.
-	failed := func() (worker, error) { opens++; var c *pdf.Client; return c, errors.New("no more") }
+	failed := func(context.Context) (worker, error) { opens++; var c *pdf.Client; return c, errors.New("no more") }
 	opens = 0
 	got = renderPages(t, &dyingSource{lockedSource: shared, die: 1}, failed)
 	if got[-1] == nil || got[-1].Error() != "worker gone" || opens != 1 {
 		t.Fatalf("replacement failed: %v, %d opened", got, opens)
 	}
 	opens = 0
-	dead := func() (worker, error) {
+	dead := func(context.Context) (worker, error) {
 		opens++
 		w := &dyingSource{lockedSource: shared, die: -1}
 		w.dead.Store(true)
 		return w, nil
 	}
-	first, _ := dead()
+	first, _ := dead(context.Background())
 	opens = 0
 	got = renderPages(t, first, dead)
 	if got[-1] == nil || got[-1].Error() != "worker gone" || opens != restarts {
@@ -410,7 +416,7 @@ func TestWorkerSurvivesFailedReplacement(t *testing.T) {
 	first.dead.Store(true)
 	survivor := &gatedSource{dyingSource{lockedSource: shared, die: 9}, make(chan struct{})}
 	var opens atomic.Int32
-	open := func() (worker, error) {
+	open := func(context.Context) (worker, error) {
 		switch opens.Add(1) {
 		case 1:
 			return survivor, nil
@@ -434,7 +440,7 @@ func TestWorkerSurvivesFailedReplacement(t *testing.T) {
 		}
 	}
 	slots := func() int { r.mu.Lock(); defer r.mu.Unlock(); return r.slots }
-	until("both slots start", func() bool { return slots() == 2 })
+	until("the survivor opens", func() bool { return opens.Load() == 1 })
 	var ts []task
 	for p := range int32(4) {
 		ts = append(ts, task{tile: pdf.Tile{Page: p, Scale: 1, W: 4, H: 4}})
@@ -458,6 +464,170 @@ func TestWorkerSurvivesFailedReplacement(t *testing.T) {
 	got = r.collect()
 	if len(got) != 1 || got[0].task != (task{}) || got[0].err == nil || got[0].err.Error() != "worker gone" || opens.Load() != 3 {
 		t.Fatalf("no worker left: %v, %d opened", got, opens.Load())
+	}
+}
+
+// countedSource counts how often it is closed.
+type countedSource struct {
+	dyingSource
+	closed atomic.Int32
+}
+
+func (s *countedSource) Close() { s.closed.Add(1) }
+
+// within fails the test if f does not return in 10 seconds.
+func within(t *testing.T, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out: " + what)
+	}
+}
+
+// Closing a tab while a second worker and a replacement open cancels both
+// and waits for them before it closes the file they read. A worker that
+// opens all the same is closed, once.
+func TestCloseJoinsOpeners(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		f, err := os.CreateTemp(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+		first := &countedSource{dyingSource: dyingSource{lockedSource: shared}}
+		opened := []*countedSource{{dyingSource: dyingSource{lockedSource: shared}}, {dyingSource: dyingSource{lockedSource: shared}}}
+		entered := make(chan struct{}, 2)
+		var calls, returned atomic.Int32
+		open := func(ctx context.Context) (worker, error) {
+			w := opened[calls.Add(1)-1]
+			entered <- struct{}{}
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond) // a close that does not wait is caught
+			if _, err := f.Stat(); err != nil {
+				t.Error("the file was closed under an opener")
+			}
+			returned.Add(1)
+			if late {
+				return w, nil
+			}
+			return nil, ctx.Err()
+		}
+		a := &App{file: f, render: newRenderer()}
+		a.stop = a.render.start(first, open, 2, func() {})
+		a.render.plan([]task{{tile: pdf.Tile{Scale: 1, W: 4, H: 4}}}) // kills first
+		within(t, "both open", func() { <-entered; <-entered })
+		within(t, "close", func() { a.close() })
+		if returned.Load() != 2 || a.render.slots != 0 {
+			t.Fatalf("late %v: %d openers returned, %d slots left", late, returned.Load(), a.render.slots)
+		}
+		if _, err := f.Stat(); err == nil {
+			t.Fatal("the file is still open")
+		}
+		for i, w := range append(opened, first) {
+			if want := i == 2 || late; (w.closed.Load() == 1) != want || w.closed.Load() > 1 {
+				t.Fatalf("late %v: worker %d closed %d times", late, i, w.closed.Load())
+			}
+		}
+		if got := a.render.collect(); len(got) != 0 {
+			t.Fatalf("late %v: stopping reported %v", late, got)
+		}
+	}
+}
+
+// While a worker still opens, another's death is not the last: the UI hears
+// of none, and the slow one renders what is left. If it fails to open, the
+// UI hears then.
+func TestSlowOpenIsNoFailure(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+		entered, release := make(chan struct{}), make(chan struct{})
+		var calls atomic.Int32
+		open := func(context.Context) (worker, error) {
+			if calls.Add(1) > 1 {
+				return nil, errors.New("no more")
+			}
+			close(entered)
+			<-release
+			if fails {
+				return nil, errors.New("slow one failed")
+			}
+			return &dyingSource{lockedSource: shared, die: -1}, nil
+		}
+		r := newRenderer()
+		woke := make(chan struct{}, 8)
+		stop := r.start(&dyingSource{lockedSource: shared}, open, 2, func() { woke <- struct{}{} })
+		within(t, "the slow open", func() { <-entered })
+		r.plan([]task{{tile: pdf.Tile{Scale: 1, W: 4, H: 4}}})
+		within(t, "the first slot retires", func() {
+			for {
+				r.mu.Lock()
+				n := r.slots
+				r.mu.Unlock()
+				if n == 1 {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+		if got := r.collect(); len(got) != 0 {
+			t.Fatalf("reported while a worker opens: %v", got)
+		}
+		close(release)
+		var got []result
+		within(t, "a result", func() {
+			for len(got) == 0 {
+				<-woke
+				got = r.collect()
+			}
+		})
+		if fails != (got[0].err != nil) || fails != (got[0].task == task{}) {
+			t.Fatalf("fails %v: %+v", fails, got[0])
+		}
+		within(t, "stop", stop)
+	}
+}
+
+// Stopping while workers die and open, at any moment, returns, leaves no
+// slot and closes every worker once. Run with -race.
+func TestStopWhileWorkersFail(t *testing.T) {
+	for i := range 300 {
+		shared := &lockedSource{flat: flatSource{make(map[pdf.Tile]int)}}
+		var mu sync.Mutex
+		var all []*countedSource
+		dying := func() *countedSource {
+			w := &countedSource{dyingSource: dyingSource{lockedSource: shared}}
+			mu.Lock()
+			defer mu.Unlock()
+			all = append(all, w)
+			return w
+		}
+		var calls atomic.Int32
+		open := func(context.Context) (worker, error) {
+			if int(calls.Add(1))%4 == i%5 {
+				return nil, errors.New("no more")
+			}
+			return dying(), nil
+		}
+		r := newRenderer()
+		stop := r.start(dying(), open, 4, func() {})
+		var ts []task
+		for x := range int32(20) {
+			ts = append(ts, task{tile: pdf.Tile{X: x, Scale: 1, W: 4, H: 4}})
+		}
+		r.plan(ts)
+		time.Sleep(time.Duration(i%30) * 5 * time.Microsecond)
+		within(t, "stop", stop)
+		if r.slots != 0 || r.workers != 0 {
+			t.Fatalf("run %d: %d slots, %d workers left", i, r.slots, r.workers)
+		}
+		for _, w := range all {
+			if n := w.closed.Load(); n != 1 {
+				t.Fatalf("run %d: a worker closed %d times", i, n)
+			}
+		}
 	}
 }
 

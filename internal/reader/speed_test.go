@@ -2,6 +2,7 @@ package reader
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"okur/internal/config"
 	"okur/internal/pdf"
@@ -177,14 +178,14 @@ func (r *speedRun) search(query string) {
 
 // newRun opens the document with n workers in a simulated window.
 func newRun(t *testing.T, f *os.File, n int, work *timing) (r *speedRun, stop func()) {
-	client, err := pdf.Open(f)
+	client, err := pdf.Open(context.Background(), f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := newApp(client.Pages, Store{}, Record{}, config.Default())
 	r = &speedRun{t: t, a: a, c: canvas{make([]uint32, speedW*speedH), speedW, speedH}, wake: make(chan struct{}, 1), vsync: time.Now()}
-	open := func() (worker, error) {
-		c, err := pdf.Open(f)
+	open := func(ctx context.Context) (worker, error) {
+		c, err := pdf.Open(ctx, f)
 		return timedWorker{c, work}, err
 	}
 	return r, a.render.start(timedWorker{client, work}, open, n, r.signal)

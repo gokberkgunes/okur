@@ -10,6 +10,7 @@ import "C"
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -351,7 +352,9 @@ type Client struct {
 	out    *bufio.Reader
 }
 
-func Open(f *os.File) (*Client, error) {
+// Open starts a worker on f. The end of ctx kills the worker, during Open or
+// after it, so a call waiting on it fails; Close is still due.
+func Open(ctx context.Context, f *os.File) (*Client, error) {
 	if rc := C.mark_close_on_exec(); rc != 0 {
 		return nil, fmt.Errorf("isolate worker descriptors: %w", syscall.Errno(rc))
 	}
@@ -366,7 +369,7 @@ func Open(f *os.File) (*Client, error) {
 		return nil, err
 	}
 	defer own.Close()
-	cmd := exec.Command(exe, "--worker")
+	cmd := exec.CommandContext(ctx, exe, "--worker")
 	cmd.ExtraFiles = []*os.File{own}
 	cmd.Env = []string{"GOMAXPROCS=1", "GODEBUG=asyncpreemptoff=1", "LC_ALL=C"}
 	// os/exec supplies /dev/null for stderr, so only the bounded protocol reaches the UI.
@@ -445,6 +448,12 @@ func (c *Client) Unlock(password string) error {
 	}
 	return nil
 }
+
+// Kill ends the worker without waiting: a call under way fails. It may come
+// from any goroutine, unlike Close.
+func (c *Client) Kill() { c.cmd.Process.Kill() }
+
+// Close kills the worker and waits for its end.
 func (c *Client) Close() { c.cmd.Process.Kill(); c.in.Close(); c.cmd.Wait() }
 func (c *Client) send(q request) error {
 	if e := binary.Write(c.in, le, q); e != nil {

@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -66,6 +67,16 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(0)
 		case "--worker":
+			// A FIFO for a document: a worker that starts and never answers.
+			var st syscall.Stat_t
+			if syscall.Fstat(3, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFIFO {
+				w, err := os.OpenFile("/proc/self/fd/3", os.O_WRONLY, 0)
+				if err != nil {
+					os.Exit(2)
+				}
+				w.Write([]byte{1}) // started
+				time.Sleep(time.Hour)
+			}
 			if Worker() != nil {
 				os.Exit(1)
 			}
@@ -150,7 +161,7 @@ func writePDF(t *testing.T, objs []string) *os.File {
 	return f
 }
 func TestWorkerRendersAndExtractsText(t *testing.T) {
-	c, err := Open(testPDF(t))
+	c, err := Open(context.Background(), testPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +183,7 @@ func TestWorkerRendersAndExtractsText(t *testing.T) {
 	// The search index reads a page in one pass when it is not loaded, and
 	// from its drawing when it is. Both must see the same text, the one
 	// the page's glyphs give.
-	fresh, err := Open(testPDF(t))
+	fresh, err := Open(context.Background(), testPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +222,7 @@ func TestLinks(t *testing.T) {
 	link := func(x0, x1 int, action string) string {
 		return fmt.Sprintf("<< /Type /Annot /Subtype /Link /Rect [%d 10 %d 30] /Border [0 0 0] %s >>", x0, x1, action)
 	}
-	c, err := Open(testPDF(t,
+	c, err := Open(context.Background(), testPDF(t,
 		link(10, 30, "/A << /S /URI /URI (https://example.org/paper?id=1) >>"),
 		link(40, 60, "/Dest [3 0 R /XYZ 0 120 0]"),
 		link(70, 90, "/A << /S /URI /URI (file:///etc/passwd) >>"),
@@ -237,7 +248,7 @@ func TestLinks(t *testing.T) {
 	}
 }
 func TestOutline(t *testing.T) {
-	c, err := Open(writePDF(t, []string{
+	c, err := Open(context.Background(), writePDF(t, []string{
 		"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] >>",
@@ -256,7 +267,7 @@ func TestOutline(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("outline %+v, %v", got, err)
 	}
-	plain, err := Open(testPDF(t))
+	plain, err := Open(context.Background(), testPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +277,7 @@ func TestOutline(t *testing.T) {
 	}
 }
 func TestDarkTiles(t *testing.T) {
-	c, err := Open(testPDF(t))
+	c, err := Open(context.Background(), testPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +309,7 @@ func TestDarkTiles(t *testing.T) {
 }
 
 // lockedWorker opens the test PDF locked with the password "sesame".
-func lockedWorker(t *testing.T) *Client {
+func lockedWorker(t *testing.T, ctx context.Context) *Client {
 	t.Helper()
 	qpdf, err := exec.LookPath("qpdf")
 	if err != nil {
@@ -314,7 +325,7 @@ func lockedWorker(t *testing.T) *Client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	c, err := Open(f)
+	c, err := Open(ctx, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +333,7 @@ func lockedWorker(t *testing.T) *Client {
 	return c
 }
 func TestLockedWorkerWaits(t *testing.T) {
-	c := lockedWorker(t)
+	c := lockedWorker(t, context.Background())
 	if !c.Locked || c.Pages != nil {
 		t.Fatalf("locked %v, pages %v", c.Locked, c.Pages)
 	}
@@ -331,7 +342,7 @@ func TestLockedWorkerWaits(t *testing.T) {
 	}
 }
 func TestUnlock(t *testing.T) {
-	c := lockedWorker(t)
+	c := lockedWorker(t, context.Background())
 	for _, wrong := range []string{"", "open", "sesame\x00"} {
 		if err := c.Unlock(wrong); err != ErrPassword || !c.Locked {
 			t.Fatalf("%q: %v, locked %v", wrong, err, c.Locked)
@@ -345,6 +356,74 @@ func TestUnlock(t *testing.T) {
 		t.Fatalf("text after unlock: %v %v", text.Glyphs, err)
 	}
 }
+
+// fails waits for a call that ctx's end must fail.
+func fails(t *testing.T, what string, done chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal(what + " succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal(what + " still waits for the worker")
+	}
+}
+
+// The end of ctx fails an Open whose worker started and never answers.
+func TestCancelOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	started, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Close()
+	started.SetReadDeadline(time.Now().Add(10 * time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		c, err := Open(ctx, f)
+		if err == nil {
+			c.Close()
+		}
+		done <- err
+	}()
+	if _, err := started.Read(make([]byte, 1)); err != nil {
+		t.Fatal("the worker did not start: ", err)
+	}
+	cancel()
+	fails(t, "Open", done)
+}
+
+// The end of ctx, or Kill, fails an Unlock the worker does not answer.
+func TestCancelUnlock(t *testing.T) {
+	for _, kill := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := lockedWorker(t, ctx)
+		if err := c.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Unlock("secret") }()
+		if kill {
+			c.Kill()
+		} else {
+			cancel()
+		}
+		fails(t, "Unlock", done)
+	}
+}
+
 func TestRejectOversizedReply(t *testing.T) {
 	var b bytes.Buffer
 	binary.Write(&b, le, int32(131073))
