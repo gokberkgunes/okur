@@ -467,7 +467,7 @@ func (a *App) close() error {
 	a.stop()
 	defer a.file.Close()
 	if a.ready {
-		_, err := a.store.Save(a.l.place(a.zoom), nil)
+		_, err := a.store.Save(a.reading(), nil)
 		return placeError(err)
 	}
 	return nil
@@ -518,7 +518,7 @@ func (s *session) detach(i int) {
 		return
 	}
 	if a.ready {
-		if _, err := a.store.Save(a.l.place(a.zoom), nil); !published(err) {
+		if _, err := a.store.Save(a.reading(), nil); !published(err) {
 			a.msg = "Not detached: " + err.Error()
 			return
 		}

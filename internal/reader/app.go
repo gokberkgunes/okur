@@ -198,6 +198,15 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 	return a
 }
 
+// reading is the place to save: the one in view, or, while the marks or
+// highlights list is browsed, the one it was opened at.
+func (a *App) reading() Place {
+	if a.follows() {
+		return a.panel.from
+	}
+	return a.l.place(a.zoom)
+}
+
 // saveDelay is how long the view stays put before its place is saved.
 const saveDelay = 3 * time.Second
 
@@ -210,7 +219,7 @@ func (a *App) savePlace(now time.Time, wake func()) {
 	if !a.ready {
 		return
 	}
-	p := a.l.place(a.zoom)
+	p := a.reading()
 	switch {
 	case !a.placeKnown:
 		a.saved, a.seen, a.placeKnown = p, p, true // where okur opened
@@ -267,7 +276,7 @@ func placeError(err error) error {
 // says so: why a power cut may undo it, or "". If not, the status line says
 // why, and nothing has changed.
 func (a *App) save(edit func(*Record)) (warn string, ok bool) {
-	r, err := a.store.Save(a.l.place(a.zoom), edit)
+	r, err := a.store.Save(a.reading(), edit)
 	if !published(err) {
 		a.msg = err.Error()
 		return "", false

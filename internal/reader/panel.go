@@ -34,7 +34,7 @@ const (
 type panel struct {
 	kind    int
 	at, top int   // the entry the cursor is on; the first entry shown
-	from    Place // where the marks list was opened
+	from    Place // where the list was opened
 	widths  widths
 	query   string // typed into the tabs list, to find a tab
 
@@ -153,12 +153,13 @@ func (a *App) allRows() []row {
 
 // openPanel shows kind: the outline with the cursor on the section in view,
 // the marks with it on the mark nearest above. The panel's key closes it
-// again.
+// again. Another list open goes back first, so browsing it loses no place.
 func (a *App) openPanel(kind int) {
 	if a.panel.kind == kind {
 		a.closePanel()
 		return
 	}
+	a.backOut()
 	a.panel = panel{kind: kind, from: a.l.place(a.zoom)}
 	switch kind {
 	case outlinePanel:
