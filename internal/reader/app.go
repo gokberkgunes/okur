@@ -533,7 +533,7 @@ func (a *App) drawPages(c canvas, dpi float64) {
 		a.want(textTask(a.found.page), true)
 		a.request(textTask(a.found.page), 0)
 	}
-	if a.smart != nil {
+	if a.smart != nil && !a.smart.waiting {
 		a.want(textTask(a.smart.page), true)
 		a.request(textTask(a.smart.page), 0)
 	}
@@ -810,6 +810,8 @@ func (a *App) status() string {
 		more = a.hover.URI
 	case a.msg != "":
 		more = a.msg
+	case a.smart != nil && a.smart.waiting:
+		more = a.smart.name + ": reading the pages to find it"
 	case a.follows():
 		more = "j k move, Return jumps, d removes, Esc goes back"
 	case a.panel.kind == outlinePanel:

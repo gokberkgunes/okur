@@ -162,8 +162,9 @@ func (a *App) indexed(page int) {
 		a.dirty = true
 	}
 	// The whole index lets highlights from an earlier version be found
-	// again, which happens while drawing: draw, even with nothing else to.
-	if a.index.left == 0 && !a.refound {
+	// again, and a reference waiting for it be sought, which happens while
+	// drawing: draw, even with nothing else to.
+	if a.index.left == 0 && (!a.refound || a.smart != nil) {
 		a.dirty = true
 	}
 	if a.found.query != "" {
@@ -174,8 +175,8 @@ func (a *App) indexed(page int) {
 }
 
 // planIndex asks for the next indexBatch pages not yet indexed, from the
-// page in view on, after all else. A search waiting for pages has them come
-// right after the pages in view.
+// page in view on, after all else. A search or a reference waiting for pages
+// has them come right after the pages in view.
 func (a *App) planIndex(first int) {
 	n := len(a.l.sizes)
 	a.index.size(n)
@@ -185,6 +186,8 @@ func (a *App) planIndex(first int) {
 	from, dir, priority := first, 1, 5
 	if f := &a.found; f.waiting {
 		from, dir, priority = f.from, f.dir, 1
+	} else if a.smart != nil && a.smart.waiting {
+		priority = 1
 	}
 	a.index.batch = 0
 	for k := 0; k < n && a.index.batch < indexBatch; k++ {

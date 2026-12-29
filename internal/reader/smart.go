@@ -1,7 +1,6 @@
 package reader
 
 import (
-	"fmt"
 	"math"
 	"okur/internal/pdf"
 	"regexp"
@@ -392,11 +391,17 @@ func (a *App) resolveOne(r ref, from int) (target, bool) {
 
 // smartJump is a reference followed, waiting for its target page's glyphs
 // to know where on the page to go. Escape drops it, and so does going
-// elsewhere by hand; scrolling and zooming do not.
+// elsewhere by hand; scrolling and zooming do not. One whose target is not in
+// the pages read so far first waits for the rest: until all are in, a match
+// may not be the best one.
 type smartJump struct {
 	target
-	preview bool // show it in the lower half, not go there
-	above   bool // a figure: the caption is under what it names
+	waiting bool   // for the pages: target is not known yet
+	ref     ref    // what it follows
+	from    int    // the page ref is on
+	name    string // ref as the page writes it
+	preview bool   // show it in the lower half, not go there
+	above   bool   // a figure: the caption is under what it names
 }
 
 // smartFollow finds the reference under the click at p on page, and goes to its
@@ -416,15 +421,18 @@ func (a *App) smartFollow(page int, p pdf.Point, preview bool) bool {
 		return false
 	}
 	a.smart = nil // this one takes its place, found or not
-	to, ok := a.resolve(r, page)
-	if !ok {
-		a.msg = fmt.Sprintf("%s not found", text[r.start:r.end])
-		if a.index.left > 0 {
-			a.msg += "; the pages are still being read"
-		}
+	s := &smartJump{ref: r, from: page, name: text[r.start:r.end], preview: preview, above: r.kind == "figure"}
+	s.target, ok = a.resolve(r, page)
+	switch {
+	case ok:
+	case a.index.left > 0:
+		s.waiting = true
+		a.msg = ""
+	default:
+		a.msg = s.name + " not found"
 		return true
 	}
-	a.smart = &smartJump{to, preview, r.kind == "figure"}
+	a.smart = s
 	a.dirty = true
 	return true
 }
@@ -436,11 +444,23 @@ func inside(q pdf.Quad, p pdf.Point, margin float32) bool {
 }
 
 // landSmart goes to, or shows, the smart jump's target once its page's
-// glyphs are in.
+// glyphs are in. A target waited for is sought once, when all pages are read.
 func (a *App) landSmart() {
 	s := a.smart
 	if s == nil {
 		return
+	}
+	if s.waiting {
+		if a.index.left > 0 {
+			return
+		}
+		to, ok := a.resolve(s.ref, s.from)
+		if !ok {
+			a.smart = nil
+			a.msg = s.name + " not found"
+			return
+		}
+		s.target, s.waiting = to, false
 	}
 	t, ok := a.text(s.page)
 	if !ok {
