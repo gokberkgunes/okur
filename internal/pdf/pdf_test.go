@@ -77,6 +77,7 @@ func TestMain(m *testing.M) {
 				w.Write([]byte{1}) // started
 				time.Sleep(time.Hour)
 			}
+			holdRequests()
 			if Worker() != nil {
 				os.Exit(1)
 			}
@@ -308,8 +309,8 @@ func TestDarkTiles(t *testing.T) {
 	}
 }
 
-// lockedWorker opens the test PDF locked with the password "sesame".
-func lockedWorker(t *testing.T, ctx context.Context) *Client {
+// lockedPDF is the test PDF locked with the password "sesame".
+func lockedPDF(t *testing.T) *os.File {
 	t.Helper()
 	qpdf, err := exec.LookPath("qpdf")
 	if err != nil {
@@ -325,7 +326,13 @@ func lockedWorker(t *testing.T, ctx context.Context) *Client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	c, err := Open(ctx, f)
+	return f
+}
+
+// lockedWorker opens lockedPDF.
+func lockedWorker(t *testing.T, ctx context.Context) *Client {
+	t.Helper()
+	c, err := Open(ctx, lockedPDF(t))
 	if err != nil {
 		t.Fatal(err)
 	}

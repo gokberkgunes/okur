@@ -391,11 +391,29 @@ func Open(ctx context.Context, f *os.File) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{cmd: cmd, in: in, out: bufio.NewReader(output)}
-	if err = c.header(); err != nil {
+	if err = c.within(answerLimit, c.header); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("open PDF: %w", err)
 	}
 	return c, nil
+}
+
+// answerLimit is how long a worker may take over one request, or its start,
+// before it counts as hung. It is far above the slowest pages measured
+// (design.md): a page that takes long is still a page.
+var answerLimit = 2 * time.Minute
+
+// within runs one exchange with the worker, a request and its reply. A worker
+// that has not answered by limit is killed, which fails the exchange. If the
+// timer fired, this exchange fails even if its reply came just then: the
+// worker is gone, and the next request must not be the one to find out.
+func (c *Client) within(limit time.Duration, exchange func() error) error {
+	timer := time.AfterFunc(limit, c.Kill)
+	err := exchange()
+	if !timer.Stop() {
+		return fmt.Errorf("the PDF worker gave no answer in %v", limit)
+	}
+	return err
 }
 func (c *Client) header() error {
 	if e := readStatus(c.out); e != nil {
@@ -437,13 +455,15 @@ func (c *Client) Unlock(password string) error {
 	if len(password) > maxPassword || strings.IndexByte(password, 0) >= 0 {
 		return ErrPassword
 	}
-	if e := binary.Write(c.in, le, request{4, Tile{Page: int32(len(password))}}); e != nil {
-		return e
-	}
-	if _, e := io.WriteString(c.in, password); e != nil {
-		return e
-	}
-	if e := c.header(); e != nil {
+	if e := c.within(answerLimit, func() error {
+		if e := binary.Write(c.in, le, request{4, Tile{Page: int32(len(password))}}); e != nil {
+			return e
+		}
+		if _, e := io.WriteString(c.in, password); e != nil {
+			return e
+		}
+		return c.header()
+	}); e != nil {
 		return e
 	}
 	if c.Locked {
@@ -473,17 +493,31 @@ func (c *Client) Render(t Tile) ([]uint32, error) {
 	if !t.valid() {
 		return nil, errors.New("invalid tile")
 	}
-	if e := c.send(request{1, t}); e != nil {
+	var px []uint32
+	e := c.within(answerLimit, func() error {
+		if e := c.send(request{1, t}); e != nil {
+			return e
+		}
+		px = make([]uint32, t.W*t.H)
+		_, e := io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), 4*len(px)))
+		return e
+	})
+	if e != nil {
 		return nil, e
 	}
-	px := make([]uint32, t.W*t.H)
-	_, e := io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), 4*len(px)))
-	return px, e
+	return px, nil
 }
 
 // Outline returns the document's outline, flattened depth first: an empty
 // list if it has none.
-func (c *Client) Outline() ([]Entry, error) {
+func (c *Client) Outline() (entries []Entry, err error) {
+	err = c.within(answerLimit, func() (e error) { entries, e = c.outline(); return })
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+func (c *Client) outline() ([]Entry, error) {
 	if e := c.send(request{5, Tile{}}); e != nil {
 		return nil, e
 	}
@@ -532,7 +566,14 @@ func (c *Client) Text(page int) (Text, error) { return c.text(2, page) }
 // Search returns a page's search text and its lines for the index, without
 // glyphs. The worker does not keep the page loaded for it.
 func (c *Client) Search(page int) (Text, error) { return c.text(3, page) }
-func (c *Client) text(op int32, page int) (Text, error) {
+func (c *Client) text(op int32, page int) (t Text, err error) {
+	err = c.within(answerLimit, func() (e error) { t, e = c.readText(op, page); return })
+	if err != nil {
+		return Text{}, err
+	}
+	return t, nil
+}
+func (c *Client) readText(op int32, page int) (Text, error) {
 	var t Text
 	if e := c.send(request{op, Tile{Page: int32(page)}}); e != nil {
 		return t, e
