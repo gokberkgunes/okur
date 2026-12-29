@@ -10,49 +10,89 @@ import (
 	"okur/internal/pdf"
 )
 
-// Unlock asks for a locked document's password in a black box until the
-// worker opens the document. It returns the password, or ok false when the
-// window closes or Escape is pressed.
-func Unlock(win *display.Window, c *pdf.Client, cfg config.Config, f *font.Font) (password string, ok bool, err error) {
-	var p prompt
-	dirty := true
-	for {
-		events, open, err := win.Poll()
-		if err != nil || !open {
-			return "", false, err
+// asking is a locked document whose password the window asks for. It takes
+// all input; the tabs go on working behind it.
+type asking struct {
+	prompt
+	d      *Doc
+	answer chan error // to the password tried, nil when none is
+	dirty  bool
+}
+
+// ask shows the black box for d's password, in place of the tab shown.
+func (s *session) ask(d *Doc) {
+	s.asking = &asking{d: d, dirty: true}
+	s.moved() // the release of a name held goes to the box
+}
+
+// askKey gives an event to the box. While a password is tried only Escape
+// counts.
+func (s *session) askKey(e display.Event) {
+	q := s.asking
+	q.dirty = true
+	if e.Kind != display.Key || q.answer != nil && e.Key != escape {
+		return
+	}
+	if pasteKey(e) {
+		if s.win != nil {
+			q.typed, q.at = paste(q.typed, q.at, s.win.Paste(), 256)
+			q.wrong = false
 		}
-		for _, e := range events {
-			dirty = true
-			if e.Kind != display.Key {
-				continue
-			}
-			if pasteKey(e) {
-				p.typed, p.at = paste(p.typed, p.at, win.Paste(), 256)
-				p.wrong = false
-				continue
-			}
-			switch p.key(e) {
-			case quit:
-				return "", false, nil
-			case typing:
-				continue
-			}
-			switch err := c.Unlock(p.typed); {
-			case err == nil:
-				return p.typed, true, nil
-			case errors.Is(err, pdf.ErrPassword):
-				p.wrong, p.typed, p.at = true, "", 0
-			default:
-				return "", false, err
-			}
+		return
+	}
+	switch q.key(e) {
+	case quit:
+		s.drop()
+	case submit:
+		// The worker reads the whole page list for its answer, and the
+		// record needs the hash: neither may hold up the loop.
+		answer, password := make(chan error, 1), q.typed
+		q.answer = answer
+		s.background(func() {
+			answer <- q.d.unlock(password)
+			s.wake()
+		})
+	}
+}
+
+// answered takes the answer to the password tried, if it is there: the
+// document opens in a tab, the box asks again, or it goes with an error.
+func (s *session) answered() {
+	q := s.asking
+	if q == nil {
+		return
+	}
+	select {
+	case err := <-q.answer:
+		q.answer = nil
+		switch {
+		case err == nil:
+			s.asking = nil
+			s.add(q.d)
+		case errors.Is(err, pdf.ErrPassword):
+			q.wrong, q.typed, q.at, q.dirty = true, "", 0, true
+		default:
+			s.drop()
+			s.fail(err)
 		}
-		if dirty {
-			if pixels, w, h, dpi := win.Pixels(); pixels != nil {
-				p.paint(canvas{pixels, w, h}, dpi, cfg, f)
-				win.Present()
-				dirty = false
-			}
+	default:
+	}
+}
+
+// drop gives up the document asked about and shows the tab again. The rest
+// happens in the background: a read under way may take long to end.
+func (s *session) drop() {
+	q := s.asking
+	s.asking = nil
+	q.d.cancel()
+	s.background(func() {
+		if q.answer != nil {
+			<-q.answer // its goroutine uses the worker until then
 		}
+		q.d.Close()
+	})
+	if len(s.tabs) > 0 {
+		s.tabs[s.at].dirty = true
 	}
 }
 
@@ -61,6 +101,8 @@ type prompt struct {
 	at    int // the cursor
 	wrong bool
 }
+
+const escape = 0xff1b
 
 const (
 	typing = iota
@@ -71,7 +113,7 @@ const (
 // key types into the prompt.
 func (p *prompt) key(e display.Event) int {
 	switch e.Key {
-	case 0xff1b:
+	case escape:
 		return quit
 	case 0xff0d:
 		return submit

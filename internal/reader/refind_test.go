@@ -27,7 +27,7 @@ func refindApp(t *testing.T, marks []Mark, pages ...[]string) *App {
 		t.Fatal(err)
 	}
 	defer doc.Close()
-	s, _, err := OpenStore(doc, path)
+	s, _, err := openStore(doc, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -346,11 +347,9 @@ func TestCloseTabClearsSlot(t *testing.T) {
 	}
 }
 
-// openTab opens a small PDF, unlike the others by its page's width, in s as
-// Run does, with a real worker.
-func openTab(t *testing.T, s *session, width int) *App {
+// writePaper writes a small PDF, unlike the others by its page's width.
+func writePaper(t *testing.T, path string, width int) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), fmt.Sprint(width, ".pdf"))
 	paper := fmt.Sprintf("%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"+
 		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"+
 		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d 800] >>\nendobj\n"+
@@ -358,13 +357,23 @@ func openTab(t *testing.T, s *session, width int) *App {
 	if err := os.WriteFile(path, []byte(paper), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d, err := OpenDoc(path)
+}
+
+// openTab opens such a paper in s as Run does, with a real worker.
+func openTab(t *testing.T, s *session, width int) *App {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), fmt.Sprint(width, ".pdf"))
+	writePaper(t, path, width)
+	d, err := OpenDoc(context.Background(), path)
+	if err == nil {
+		err = d.load()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := len(s.tabs)
-	if ok, err := s.add(d); !ok || len(s.tabs) != n+1 {
-		t.Fatalf("add: %v, %v, %d tabs", ok, err, len(s.tabs))
+	if s.add(d); len(s.tabs) != n+1 {
+		t.Fatalf("add: %d tabs", len(s.tabs))
 	}
 	a := s.tabs[n]
 	a.ready = true // as if drawn: it takes keys

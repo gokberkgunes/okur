@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -60,7 +61,36 @@ type Record struct {
 }
 type Store struct{ file, path string }
 
-func OpenStore(doc *os.File, path string) (Store, Record, error) {
+// hashFile is the SHA-256 of f's first size bytes, in hex. A file cut short
+// meanwhile is errChanged.
+func hashFile(ctx context.Context, f *os.File, size int64) (string, error) {
+	sum := sha256.New()
+	n, err := io.Copy(sum, untilDone{ctx, io.NewSectionReader(f, 0, size)})
+	if err != nil {
+		return "", err
+	}
+	if n != size {
+		return "", errChanged
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// untilDone reads from r until ctx ends.
+type untilDone struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (u untilDone) Read(p []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.r.Read(p)
+}
+
+// OpenStore finds the record of the document at path whose hash is sum, or
+// starts one.
+func OpenStore(sum, path string) (Store, Record, error) {
 	home := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(home) {
 		h, e := os.UserHomeDir()
@@ -73,19 +103,11 @@ func OpenStore(doc *os.File, path string) (Store, Record, error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Store{}, Record{}, e
 	}
-	stat, e := doc.Stat()
+	path, e := filepath.Abs(path)
 	if e != nil {
 		return Store{}, Record{}, e
 	}
-	sum := sha256.New()
-	if _, e = io.Copy(sum, io.NewSectionReader(doc, 0, stat.Size())); e != nil {
-		return Store{}, Record{}, e
-	}
-	path, e = filepath.Abs(path)
-	if e != nil {
-		return Store{}, Record{}, e
-	}
-	s := Store{filepath.Join(dir, hex.EncodeToString(sum.Sum(nil))+".json"), path}
+	s := Store{filepath.Join(dir, sum+".json"), path}
 	if _, e := os.Stat(s.file); errors.Is(e, os.ErrNotExist) {
 		r, e := s.inherit()
 		return s, r, e

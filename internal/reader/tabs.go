@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,23 +21,31 @@ import (
 )
 
 // Doc is a document opened for a tab: its file, its first worker, and its
-// record once the file is hashed.
+// record once load has run. Its one owner is whoever must Close it, until
+// add gives it to a tab.
 type Doc struct {
 	Path     string // absolute
 	file     *os.File
+	was      os.FileInfo // the file before the worker and the hash read it
 	client   *pdf.Client
-	loaded   chan stored
 	password string // unlocks the workers started later
-}
-type stored struct {
-	store  Store
-	record Record
-	err    error
+	ctx      context.Context
+	cancel   context.CancelFunc // kills the first worker, ends the hash
+	hashed   chan struct{}      // closed once sum and hashErr are set
+	sum      string
+	hashErr  error
+	store    Store // these two from load
+	record   Record
 }
 
+// hasher hashes the first size bytes of a document, until ctx ends.
+type hasher func(ctx context.Context, f *os.File, size int64) (string, error)
+
 // OpenDoc opens a PDF and starts its first worker. The file is hashed for
-// its record meanwhile.
-func OpenDoc(path string) (*Doc, error) {
+// its record meanwhile. The end of ctx stops both, also after OpenDoc.
+func OpenDoc(ctx context.Context, path string) (*Doc, error) { return openDoc(ctx, path, hashFile) }
+
+func openDoc(ctx context.Context, path string, hash hasher) (*Doc, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -45,17 +54,60 @@ func OpenDoc(path string) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Doc{Path: path, file: f, loaded: make(chan stored, 1)}
+	was, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	d := &Doc{Path: path, file: f, was: was, hashed: make(chan struct{})}
+	d.ctx, d.cancel = context.WithCancel(ctx)
 	go func() {
-		s, r, err := OpenStore(f, path)
-		d.loaded <- stored{s, r, err}
+		defer close(d.hashed)
+		d.sum, d.hashErr = hash(d.ctx, f, was.Size())
 	}()
-	if d.client, err = pdf.Open(context.Background(), f); err != nil {
-		<-d.loaded // the hash reads f
+	if d.client, err = pdf.Open(d.ctx, f); err != nil {
+		d.cancel()
+		<-d.hashed // the hash reads f
 		f.Close()
 		return nil, err
 	}
 	return d, nil
+}
+
+// errChanged is a file written to while it was opened: the pages the worker
+// read and the hash may be of two versions, so no record is safe to take.
+var errChanged = errors.New("the file changed while it was opened, open it again")
+
+// load waits for the hash and reads the document's record, or starts it. It
+// comes after the worker has read the pages, so after a password: a file
+// written to in place until then is refused before it touches any record. A
+// change that keeps both size and time goes unseen.
+func (d *Doc) load() error {
+	<-d.hashed
+	if d.hashErr != nil {
+		return d.hashErr
+	}
+	now, err := d.file.Stat()
+	if err != nil {
+		return err
+	}
+	if now.Size() != d.was.Size() || !now.ModTime().Equal(d.was.ModTime()) {
+		return errChanged
+	}
+	if err := d.ctx.Err(); err != nil {
+		return err // given up: start no record
+	}
+	d.store, d.record, err = OpenStore(d.sum, d.Path)
+	return err
+}
+
+// unlock gives the worker a password, and loads the record once it is right.
+func (d *Doc) unlock(password string) error {
+	if err := d.client.Unlock(password); err != nil {
+		return err
+	}
+	d.password = password
+	return d.load()
 }
 
 // OpenFile opens a regular file to read. O_NONBLOCK: opening a FIFO would
@@ -75,10 +127,12 @@ func OpenFile(path string) (*os.File, error) {
 	return f, nil
 }
 
-// Close stops the worker and closes the file of a document not given to Run.
+// Close stops the worker and the hash, and closes the file, of a document no
+// tab has. No load or unlock may be running.
 func (d *Doc) Close() {
+	d.cancel()
 	d.client.Close()
-	<-d.loaded
+	<-d.hashed
 	d.file.Close()
 }
 
@@ -99,7 +153,11 @@ func (d *Doc) open(ctx context.Context) (*pdf.Client, error) {
 // an App with its own workers; the window shows one. The tab bar, a line of
 // names at the top, shows once there are two.
 type session struct {
-	win     *display.Window
+	win     *display.Window // nil in tests
+	wake    func()          // brings the loop back, from any goroutine
+	asking  *asking         // the locked document whose password is asked, or nil
+	work    sync.WaitGroup  // what opens and closes documents in the background
+	open    func(context.Context, string) (*Doc, error)
 	tabs    []*App
 	at      int           // the tab shown
 	cfg     config.Config // as last read, but for Workers, which stays as okur started
@@ -111,122 +169,233 @@ type session struct {
 	press   int   // the tab the left button went down on, or -1
 	onBar   bool  // the pointer is on a bar
 	done    bool  // Q: close every tab and the window
-	err     error // from saving the last tab's place: no tab is left to show it
+	err     error // from the last tab's save or the first document: no tab is left to show it
+}
+
+// screen is what the loop needs of the window.
+type screen interface {
+	Poll() ([]display.Event, bool, error)
+	Pixels() ([]uint32, int, int, float64)
+	Present()
+}
+
+// opened is a document from paths, loaded unless it is locked.
+type opened struct {
+	d   *Doc
+	err error
 }
 
 // Run shows d, then each document that comes from paths in a tab of its
 // own. paths is nil when tabs are off. cfg was read from cfgPath, which Run
 // reads again when it changes; f is its font.
 func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cfgPath string, f *font.Font) error {
-	s := &session{win: win, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
-	defer func() { s.font.Close() }() // a new config may change it
+	s := &session{win: win, wake: win.Wake, open: OpenDoc, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
 	if info, err := os.Stat(cfgPath); err == nil {
 		s.cfgSeen = info.ModTime()
 	}
-	if ok, err := s.add(d); !ok {
+	return s.run(win, d, paths)
+}
+
+// run is the window's loop. It waits only for the first document's record,
+// when no tab is there to keep waiting: later ones, and every password, are
+// worked on in the background.
+func (s *session) run(win screen, d *Doc, paths <-chan string) error {
+	defer func() { s.font.Close() }() // a new config may change it
+	if d.client.Locked {
+		s.ask(d)
+	} else if err := d.load(); err != nil {
+		d.Close()
 		return err
+	} else {
+		s.add(d)
 	}
-	type opened struct {
-		d   *Doc
-		err error
-	}
+	ctx, cancel := context.WithCancel(context.Background())
 	docs := make(chan opened, 8)
-	if paths != nil {
-		go func() {
-			for p := range paths {
-				d, err := OpenDoc(p)
-				docs <- opened{d, err}
-				win.Wake()
-			}
-		}()
-	}
-	for len(s.tabs) > 0 {
+	s.background(func() { s.openAll(ctx, paths, docs) })
+	err := s.loop(win, docs)
+	err = errors.Join(err, s.closeAll())
+	cancel()
+	s.finish(docs)
+	return err
+}
+
+func (s *session) loop(win screen, docs <-chan opened) error {
+	for len(s.tabs) > 0 || s.asking != nil {
 		events, open, err := win.Poll()
 		if err != nil {
-			return errors.Join(err, s.closeAll())
+			return err
 		}
 		if !open {
 			break
 		}
 		for _, t := range s.tabs {
 			t.collect() // the tabs not shown render what they planned
-			t.saveFound(time.Now(), win.Wake)
+			t.saveFound(time.Now(), s.wake)
 		}
-	arrived:
-		for {
-			select {
-			case o := <-docs:
-				if o.err == nil {
-					_, o.err = s.add(o.d)
-				}
-				if o.err != nil && len(s.tabs) > 0 {
-					s.tabs[s.at].msg = o.err.Error()
-					s.tabs[s.at].dirty = true
-				}
-			default:
-				break arrived
-			}
-		}
+		// Events come before arrivals: they were meant for what the last
+		// frame showed.
 		for _, e := range events {
-			if len(s.tabs) > 0 && !s.done {
+			switch {
+			case s.asking != nil:
+				s.askKey(e)
+			case len(s.tabs) > 0 && !s.done:
 				s.handle(e)
 			}
 		}
-		if len(s.tabs) == 0 || s.done {
+		if s.done {
 			break
 		}
-		if a := s.tabs[s.at]; a.dirty {
-			pixels, w, h, dpi := win.Pixels()
-			if pixels != nil {
-				s.draw(canvas{pixels, w, h}, dpi)
-				win.Present()
-				a.dirty = a.refresh
-				a.refresh = false
-			}
-		}
+		s.arrive(docs)
+		s.paint(win)
 		for _, t := range s.tabs {
-			t.savePlace(time.Now(), win.Wake)
+			t.savePlace(time.Now(), s.wake)
 		}
 	}
-	return s.closeAll()
+	return nil
 }
 
-// add opens d in a new tab, after its password if it has one, and shows it.
-// A document already in a tab shows that tab. ok is false when d did not
-// open.
-func (s *session) add(d *Doc) (ok bool, err error) {
-	if d.client.Locked {
-		pw, ok, err := Unlock(s.win, d.client, s.cfg, s.font)
-		// It took the wakes of the other tabs' workers, which wake once until
-		// their results are collected.
-		s.win.Wake()
-		if err != nil || !ok {
-			d.Close()
-			return false, err
+// background runs f in a goroutine that finish waits for.
+func (s *session) background(f func()) {
+	s.work.Add(1)
+	go func() {
+		defer s.work.Done()
+		f()
+	}()
+}
+
+// openAll opens the documents of paths one by one, in the order they came,
+// and sends each when nothing is left to wait for but a password.
+func (s *session) openAll(ctx context.Context, paths <-chan string, docs chan<- opened) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p, ok := <-paths:
+			if !ok {
+				return
+			}
+			d, err := s.open(ctx, p)
+			if err == nil && !d.client.Locked {
+				if err = d.load(); err != nil {
+					d.Close()
+				}
+			}
+			if err != nil {
+				d = nil
+			}
+			select {
+			case docs <- opened{d, err}:
+				s.wake()
+			case <-ctx.Done():
+				if d != nil {
+					d.Close()
+				}
+				return
+			}
 		}
-		d.password = pw
 	}
-	st := <-d.loaded
-	d.loaded <- st // for close
-	if st.err != nil {
-		d.Close()
-		return false, st.err
+}
+
+// finish waits, after the loop, until no worker or file is left of the
+// documents still opening. A file system that does not answer cannot be
+// interrupted: after a second okur ends without it.
+func (s *session) finish(docs chan opened) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.work.Wait()
+		for {
+			select {
+			case o := <-docs:
+				if o.d != nil {
+					o.d.Close()
+				}
+			default:
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
 	}
+}
+
+// arrive takes the answer to a password, then the documents that came,
+// until one asks for its password: the others wait for that.
+func (s *session) arrive(docs <-chan opened) {
+	s.answered()
+	for s.asking == nil {
+		select {
+		case o := <-docs:
+			switch {
+			case o.err != nil:
+				s.fail(o.err)
+			case o.d.client.Locked:
+				s.ask(o.d)
+			default:
+				s.add(o.d)
+			}
+		default:
+			return
+		}
+	}
+}
+
+// fail shows a document's error in the tab shown, or leaves it to Run.
+func (s *session) fail(err error) {
+	if len(s.tabs) == 0 {
+		s.err = err
+		return
+	}
+	s.tabs[s.at].msg = err.Error()
+	s.tabs[s.at].dirty = true
+}
+
+// paint draws the password box or the tab shown, if it changed and the
+// window takes a frame.
+func (s *session) paint(win screen) {
+	if q := s.asking; q != nil {
+		if q.dirty {
+			if pixels, w, h, dpi := win.Pixels(); pixels != nil {
+				q.paint(canvas{pixels, w, h}, dpi, s.cfg, s.font)
+				win.Present()
+				q.dirty = false
+			}
+		}
+		return
+	}
+	if len(s.tabs) == 0 {
+		return
+	}
+	if a := s.tabs[s.at]; a.dirty {
+		if pixels, w, h, dpi := win.Pixels(); pixels != nil {
+			s.draw(canvas{pixels, w, h}, dpi)
+			win.Present()
+			a.dirty = a.refresh
+			a.refresh = false
+		}
+	}
+}
+
+// add shows d, loaded, in a new tab. A document already in a tab shows that
+// tab.
+func (s *session) add(d *Doc) {
 	for i, t := range s.tabs {
-		if t.store.file == st.store.file {
+		if t.store.file == d.store.file {
 			d.Close()
 			s.show(i)
-			return true, nil
+			return
 		}
 	}
-	a := newApp(d.client.Pages, st.store, st.record, s.cfg)
+	a := newApp(d.client.Pages, d.store, d.record, s.cfg)
 	a.win, a.cfgPath, a.cfgSeen, a.font = s.win, s.cfgPath, s.cfgSeen, s.font
 	a.path, a.file = d.Path, d.file
-	a.stop = a.render.start(d.client, func(ctx context.Context) (worker, error) { return d.open(ctx) }, s.cfg.Workers, s.win.Wake)
+	stop := a.render.start(d.client, func(ctx context.Context) (worker, error) { return d.open(ctx) }, s.cfg.Workers, s.wake)
+	a.stop = func() { stop(); d.cancel() }
 	s.tabs = append(s.tabs, a)
 	s.moved()
 	s.show(len(s.tabs) - 1)
-	return true, nil
 }
 
 // moved forgets where the names were and the one held, once a tab is added
@@ -291,7 +460,7 @@ func (s *session) closeTab(i int) {
 	}
 }
 
-// closeAll closes the tabs left. Its error is every place not saved, the last
+// closeAll closes the tabs left and gives up the password asked. Its error is every place not saved, the last
 // tab's to close before it too.
 func (s *session) closeAll() error {
 	errs := []error{s.err}
@@ -299,6 +468,9 @@ func (s *session) closeAll() error {
 		errs = append(errs, t.close())
 	}
 	s.tabs = nil
+	if s.asking != nil {
+		s.drop()
+	}
 	return errors.Join(errs...)
 }
 

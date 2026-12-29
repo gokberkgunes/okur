@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"okur/internal/config"
 	"okur/internal/display"
@@ -80,7 +81,7 @@ func read(path string, own bool) error {
 		ui, err := font.Open(cfg.Font)
 		fonts <- found{ui, err}
 	}()
-	doc, err := reader.OpenDoc(path)
+	doc, err := reader.OpenDoc(context.Background(), path)
 	if err != nil {
 		return err
 	}

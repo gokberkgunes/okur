@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"math"
 	"okur/internal/pdf"
 	"os"
@@ -25,6 +26,19 @@ func TestRotatedPointRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// openStore finds doc's record as opening it does.
+func openStore(doc *os.File, path string) (Store, Record, error) {
+	info, err := doc.Stat()
+	if err != nil {
+		return Store{}, Record{}, err
+	}
+	sum, err := hashFile(context.Background(), doc, info.Size())
+	if err != nil {
+		return Store{}, Record{}, err
+	}
+	return OpenStore(sum, path)
+}
 func TestConcurrentWindowsMergeAndRename(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
@@ -37,7 +51,7 @@ func TestConcurrentWindowsMergeAndRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer doc.Close()
-	s, _, err := OpenStore(doc, path)
+	s, _, err := openStore(doc, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +71,7 @@ func TestConcurrentWindowsMergeAndRename(t *testing.T) {
 	if err = os.Rename(path, dest); err != nil {
 		t.Fatal(err)
 	}
-	_, r, err := OpenStore(doc, dest)
+	_, r, err := openStore(doc, dest)
 	if err != nil || len(r.Highlights) != 2 || r.Highlights[0].ID == r.Highlights[1].ID {
 		t.Fatalf("stored marks %v: %v", r.Highlights, err)
 	}
@@ -79,7 +93,7 @@ func TestNewVersionInheritsRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer doc.Close()
-		s, r, err := OpenStore(doc, path)
+		s, r, err := openStore(doc, path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +135,7 @@ func TestNewVersionInheritsRecord(t *testing.T) {
 	}
 	doc, _ := os.Open(other)
 	defer doc.Close()
-	if _, r, _ := OpenStore(doc, other); len(r.Highlights) != 0 || r.Place.Page != 0 {
+	if _, r, _ := openStore(doc, other); len(r.Highlights) != 0 || r.Place.Page != 0 {
 		t.Fatal("another path inherited")
 	}
 }
