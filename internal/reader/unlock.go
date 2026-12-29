@@ -34,10 +34,7 @@ func (s *session) askKey(e display.Event) {
 		return
 	}
 	if pasteKey(e) {
-		if s.win != nil {
-			q.typed, q.at = paste(q.typed, q.at, s.win.Paste(), 256)
-			q.wrong = false
-		}
+		s.paste()
 		return
 	}
 	switch q.key(e) {

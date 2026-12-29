@@ -105,6 +105,7 @@ type App struct {
 	rotation                 int
 	ready, dirty, quit       bool
 	quitAll                  bool // Q: close every tab and the window
+	paste                    bool // Ctrl+v in a line typed: the window pastes
 	refresh                  bool // draw once more: the frame drawn changed what to show
 	cache                    cache
 	render                   *renderer

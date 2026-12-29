@@ -120,10 +120,7 @@ func (a *App) tabsKey(e display.Event) {
 			a.tab = i + 1
 		}
 	case pasteKey(e):
-		if a.win != nil {
-			p.query, _ = paste(p.query, len([]rune(p.query)), a.win.Paste(), 256)
-			p.at = 0
-		}
+		a.paste = true
 	default:
 		was := p.query
 		p.query, _ = edit(p.query, len([]rune(p.query)), e, 256)

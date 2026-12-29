@@ -153,10 +153,12 @@ func (d *Doc) open(ctx context.Context) (*pdf.Client, error) {
 // an App with its own workers; the window shows one. The tab bar, a line of
 // names at the top, shows once there are two.
 type session struct {
-	win     *display.Window // nil in tests
-	wake    func()          // brings the loop back, from any goroutine
-	asking  *asking         // the locked document whose password is asked, or nil
-	work    sync.WaitGroup  // what opens and closes documents in the background
+	win     *display.Window           // nil in tests
+	wake    func()                    // brings the loop back, from any goroutine
+	asking  *asking                   // the locked document whose password is asked, or nil
+	pasting *pasting                  // the paste waited for, or nil
+	clip    func() (string, *os.File) // Window.Paste, nil in tests that do not paste
+	work    sync.WaitGroup            // what opens and closes documents in the background
 	open    func(context.Context, string) (*Doc, error)
 	tabs    []*App
 	at      int           // the tab shown
@@ -189,7 +191,7 @@ type opened struct {
 // own. paths is nil when tabs are off. cfg was read from cfgPath, which Run
 // reads again when it changes; f is its font.
 func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cfgPath string, f *font.Font) error {
-	s := &session{win: win, wake: win.Wake, open: OpenDoc, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
+	s := &session{win: win, wake: win.Wake, clip: win.Paste, open: OpenDoc, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
 	if info, err := os.Stat(cfgPath); err == nil {
 		s.cfgSeen = info.ModTime()
 	}
@@ -232,15 +234,11 @@ func (s *session) loop(win screen, docs <-chan opened) error {
 			t.collect() // the tabs not shown render what they planned
 			t.saveFound(time.Now(), s.wake)
 		}
+		s.pasted()
 		// Events come before arrivals: they were meant for what the last
 		// frame showed.
 		for _, e := range events {
-			switch {
-			case s.asking != nil:
-				s.askKey(e)
-			case len(s.tabs) > 0 && !s.done:
-				s.handle(e)
-			}
+			s.event(e)
 		}
 		if s.done {
 			break
@@ -460,9 +458,11 @@ func (s *session) closeTab(i int) {
 	}
 }
 
-// closeAll closes the tabs left and gives up the password asked. Its error is every place not saved, the last
-// tab's to close before it too.
+// closeAll closes the tabs left and gives up the paste under way and the
+// password asked. Its error is every place not saved, the last tab's to
+// close before it too.
 func (s *session) closeAll() error {
+	s.endPaste()
 	errs := []error{s.err}
 	for _, t := range s.tabs {
 		errs = append(errs, t.close())
@@ -559,6 +559,10 @@ func (s *session) handle(e display.Event) {
 	}
 	s.list(a)
 	a.handle(e)
+	if a.paste {
+		a.paste = false
+		s.paste()
+	}
 	if a.font != s.font || a.cfgSeen != s.cfgSeen {
 		// The config was read again: every tab takes it, and the font, as
 		// do the tabs opened later.

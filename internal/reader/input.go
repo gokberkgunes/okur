@@ -340,9 +340,7 @@ func (a *App) key(e display.Event) {
 			}
 		default:
 			if pasteKey(e) {
-				if a.win != nil {
-					*field, a.at = paste(*field, a.at, a.win.Paste(), 1024)
-				}
+				a.paste = true
 				return
 			}
 			*field, a.at = edit(*field, a.at, e, 1024)
