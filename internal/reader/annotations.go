@@ -12,6 +12,8 @@ import (
 	"okur/internal/pdf"
 )
 
+// saveMark saves the selection as a highlight and leaves it selected, for
+// its note and color.
 func (a *App) saveMark() {
 	if len(a.selection) == 0 {
 		return
@@ -29,8 +31,8 @@ func (a *App) saveMark() {
 		return
 	}
 	a.undo = append(a.undo, change{id: a.selection[0].ID, after: a.selection})
+	a.selectedID, a.note = a.selection[0].ID, ""
 	a.selection = nil
-	a.selectedID = ""
 	a.msg = "Highlight saved" + warn
 }
 func (a *App) markAt(page int, p pdf.Point) *Mark {

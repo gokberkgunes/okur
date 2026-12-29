@@ -135,9 +135,12 @@ func TestUndo(t *testing.T) {
 	a := markApp(t)
 	q := []pdf.Quad{{UL: pdf.Point{X: 10, Y: 20}, UR: pdf.Point{X: 50, Y: 20}, LL: pdf.Point{X: 10, Y: 30}, LR: pdf.Point{X: 50, Y: 30}}}
 	a.selection = []Mark{{Page: 0, Text: "a", Quads: q}}
+	a.note = "another's"
 	a.press("H")
 	id := a.record.Highlights[0].ID
-	a.selectedID = id
+	if a.selectedID != id || a.note != "" {
+		t.Fatalf("new highlight %q: selected %q, note %q", id, a.selectedID, a.note)
+	}
 	a.press("c")
 	a.note = "why"
 	a.changeMark('e')
