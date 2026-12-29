@@ -7,18 +7,24 @@ CONFDIR = $(shell getent passwd $(CONFUSER) | cut -d: -f6)/.config/okur
 # The Wayland protocols okur speaks. wayland-scanner writes their C code into
 # internal/display, as dwl does; it is not kept in git.
 WP = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
-PROTOCOLS = $(WP)/stable/xdg-shell/xdg-shell.xml \
-	$(WP)/stable/viewporter/viewporter.xml \
-	$(WP)/staging/fractional-scale/fractional-scale-v1.xml \
-	$(WP)/staging/cursor-shape/cursor-shape-v1.xml \
-	$(WP)/unstable/primary-selection/primary-selection-unstable-v1.xml \
-	$(WP)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+PROTOCOLS = stable/xdg-shell/xdg-shell stable/viewporter/viewporter \
+	staging/fractional-scale/fractional-scale-v1 staging/cursor-shape/cursor-shape-v1 \
+	unstable/primary-selection/primary-selection-unstable-v1 \
+	unstable/xdg-decoration/xdg-decoration-unstable-v1
+BINDINGS = $(foreach p,$(notdir $(PROTOCOLS)),internal/display/$(p).h internal/display/$(p).c)
 
 all: build
 
-protocols:
-	for x in $(PROTOCOLS); do n=internal/display/$$(basename $$x .xml); \
-		wayland-scanner client-header $$x $$n.h && wayland-scanner private-code $$x $$n.c || exit; done
+protocols: $(BINDINGS)
+
+vpath %.xml $(addprefix $(WP)/,$(dir $(PROTOCOLS)))
+internal/display/%.h: %.xml
+	wayland-scanner client-header $< $@
+internal/display/%.c: %.xml
+	wayland-scanner private-code $< $@
+
+# A scanner that fails half-way leaves no file that looks made.
+.DELETE_ON_ERROR:
 
 # okur needs cgo: MuPDF, wayland-client, xkbcommon, fontconfig and freetype2.
 build: protocols
@@ -34,19 +40,28 @@ test: protocols
 speed: protocols
 	CGO_ENABLED=1 OKUR_SPEED=1 OKUR_SPEED_PDF="$(abspath $(PDF))" OKUR_SPEED_PAPER="$(PAPER)" OKUR_SPEED_WORKERS="$(WORKERS)" $(GO) test -count=1 -v -run 'TestSpeed$$' ./internal/reader/
 
-# install only copies. Build first with make.
+# install only copies. Build first with make. With DESTDIR, for a package,
+# everything goes under it, the config as a sample, and no home is touched.
 install:
 	@test -f okur || { echo "run make first" >&2; exit 1; }
-	install -Dm755 okur $(PREFIX)/bin/okur
-	install -Dm644 doc/okur.1 $(PREFIX)/share/man/man1/okur.1
-	install -d -m 700 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) $(CONFDIR)
-	f=$(CONFDIR)/okur.conf; test -e $$f && f=$$f.new; \
-	install -m 600 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) doc/okur.conf $$f
+	install -Dm755 okur "$(DESTDIR)$(PREFIX)/bin/okur"
+	install -Dm644 doc/okur.1 "$(DESTDIR)$(PREFIX)/share/man/man1/okur.1"
+ifneq ($(DESTDIR),)
+	install -Dm644 doc/okur.conf "$(DESTDIR)$(PREFIX)/share/doc/okur/okur.conf"
+else
+	install -d -m 700 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) "$(CONFDIR)"
+	f="$(CONFDIR)/okur.conf"; test -e "$$f" && f="$$f.new"; \
+	install -m 600 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) doc/okur.conf "$$f"
+endif
 
 uninstall:
-	rm -f $(PREFIX)/bin/okur $(PREFIX)/share/man/man1/okur.1
+	rm -f "$(DESTDIR)$(PREFIX)/bin/okur"
+	rm -f "$(DESTDIR)$(PREFIX)/share/man/man1/okur.1"
+ifneq ($(DESTDIR),)
+	rm -f "$(DESTDIR)$(PREFIX)/share/doc/okur/okur.conf"
+endif
 
 clean:
-	rm -f okur internal/display/*-v1.[ch] internal/display/xdg-shell.[ch] internal/display/viewporter.[ch]
+	rm -f okur $(BINDINGS)
 
 .PHONY: all build protocols test speed install uninstall clean

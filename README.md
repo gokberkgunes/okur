@@ -4,7 +4,7 @@ A software-rendered PDF reader for Linux and native Wayland. MuPDF runs in a sep
 
 ## Build and run
 
-Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, libxkbcommon, fontconfig, and FreeType. `make` generates the Wayland protocol bindings with wayland-scanner from wayland-protocols, which must be installed too; they are not kept in git, so build with `make`, not `go build` alone. Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64 with MuPDF 1.28.7.
+Install Go 1.23 or later, a C compiler, pkg-config, and development files for MuPDF, libwayland-client, libxkbcommon, fontconfig, and FreeType. `make` generates the Wayland protocol bindings with wayland-scanner from wayland-protocols, which must be installed too; they are not kept in git, so build with `make`, not `go build` alone. Kernel headers must provide `LANDLOCK_RESTRICT_SELF_TSYNC`. Running the reader requires Landlock ABI 8 or later and seccomp filter synchronization. Okur reports a startup error if it cannot apply both restrictions. Development and testing used Linux amd64, last with Go 1.27.5, GCC 16.2.1, GNU Make 4.4.1, MuPDF 1.28.7, Wayland and wayland-scanner 1.26.0, wayland-protocols 1.50, libxkbcommon 1.13.3, fontconfig 2.18.4 and FreeType 2.15.0.
 
 ```sh
 make
@@ -12,7 +12,10 @@ make
 make test
 make speed PDF=paper.pdf   # how fast pages appear
 sudo make install          # okur to /usr/local/bin, its man page, the config to ~/.config/okur
+make install DESTDIR=pkg PREFIX=/usr   # for a package: all under pkg
 ```
+
+With `DESTDIR` no home is touched: the config goes to `share/doc/okur/okur.conf` as a sample, and okur uses the defaults until a user copies it. `make` generates a binding again only when it is missing or older than its protocol. Files of another wayland-protocols version may carry old dates: run `make clean` after installing one.
 
 ## Reading
 
