@@ -188,7 +188,9 @@ to
 the line under the pointer, or, with the pointer off the pages, the
 first whole line in view.
 .B m
-on a marked line removes its mark.
+on a marked line removes its mark;
+.B u
+takes back either.
 The line is underlined in
 .BR mark_color ,
 the letter in the margin beside it.
@@ -378,8 +380,9 @@ removes it.
 .B u
 or
 .B ctrl-z
-takes back the last change to a highlight: a new one goes, a removed one
-comes back, selected, a note or a color is as it was.
+takes back the last change to a highlight or a mark: a new one goes, a
+removed one comes back, a highlight selected, a mark with its letter, a
+note or a color is as it was.
 Again, the change before.
 A highlight with a note has a small square at its start; pointing at it
 shows the note.

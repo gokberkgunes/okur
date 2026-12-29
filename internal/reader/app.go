@@ -148,7 +148,7 @@ type App struct {
 	digits                   string
 	selectedID, note         string
 	at                       int        // the cursor in the query or note being typed
-	undo                     []change   // highlight changes, the last last
+	undo                     []change   // highlight and mark changes, the last last
 	smart                    *smartJump // a reference followed, until its page's glyphs are in
 	previewAbove             bool       // the preview's target is a caption: show what is above it
 	editingNote              bool

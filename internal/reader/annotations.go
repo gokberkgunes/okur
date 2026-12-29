@@ -81,7 +81,7 @@ func (a *App) changeMark(key int) {
 		return
 	}
 	if len(before) > 0 {
-		a.undo = append(a.undo, change{a.selectedID, key, before, after})
+		a.undo = append(a.undo, change{id: a.selectedID, key: key, before: before, after: after})
 	}
 	if key == 'd' {
 		a.selectedID = ""
@@ -93,11 +93,14 @@ func (a *App) changeMark(key int) {
 
 // change is a change to a highlight: all its parts before it, none if the
 // change made it, and after it, none if the change deleted it. key is
-// changeMark's: 'e' changed only the note, 'c' only the color.
+// changeMark's: 'e' changed only the note, 'c' only the color. Or, with key
+// 'm', a line's mark made, or removed if gone is set: bookmarks.go.
 type change struct {
 	id            string
 	key           int
 	before, after []Mark
+	mark          Bookmark
+	gone          bool
 }
 
 // parts is every part of the highlight id, in the record's order.
@@ -115,6 +118,9 @@ func (r *Record) parts(id string) []Mark {
 // another window has since changed what c changed. A note or a color goes
 // back alone, so the rest of the highlight stays as it is now.
 func (c change) revert(r *Record) bool {
+	if c.key == 'm' {
+		return c.revertMark(r)
+	}
 	same := func(now, after Mark) bool {
 		switch c.key {
 		case 'e':
@@ -148,8 +154,8 @@ func (c change) revert(r *Record) bool {
 	return true
 }
 
-// undoChange takes back the last change to a highlight: a new one goes, a
-// deleted one comes back, a note or a color is as it was. Each undo goes
+// undoChange takes back the last change to a highlight or a mark: a new one
+// goes, a deleted one comes back, a note or a color is as it was. Each undo goes
 // one change further back. One that another window's change stands in the
 // way of changes nothing and stays the next to undo.
 func (a *App) undoChange() {
@@ -161,6 +167,10 @@ func (a *App) undoChange() {
 	done := false
 	warn, ok := a.save(func(r *Record) { done = c.revert(r) })
 	if !ok {
+		return
+	}
+	if c.key == 'm' {
+		a.undoneMark(c, done, warn)
 		return
 	}
 	now := a.record.parts(c.id)

@@ -27,9 +27,7 @@ func (a *App) quickMark() {
 	b := a.newMark()
 	for _, old := range a.record.Bookmarks {
 		if old.Key != "" && !old.Moved && old.Page == b.Page && old.X == b.X && old.Y == b.Y && old.Line == b.Line {
-			if warn, ok := a.saveBookmarks(func(bs []Bookmark) []Bookmark {
-				return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == old })
-			}); ok {
+			if warn, ok := a.unmark(old); ok {
 				a.msg = "Mark " + old.Key + " removed" + warn
 			}
 			return
@@ -56,8 +54,55 @@ func (a *App) quickMark() {
 	case b.Key == "":
 		a.msg = "No free mark: ' then d removes one"
 	default:
+		a.undo = append(a.undo, change{key: 'm', mark: b})
 		a.msg = fmt.Sprintf("Mark %s: page %d", b.Key, b.Page+1) + warn
 	}
+}
+
+// unmark removes the mark old, for undo to bring back. It returns what save
+// does.
+func (a *App) unmark(old Bookmark) (warn string, ok bool) {
+	found := false
+	warn, ok = a.saveBookmarks(func(bs []Bookmark) []Bookmark {
+		found = slices.Contains(bs, old)
+		return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == old })
+	})
+	if ok && found {
+		a.undo = append(a.undo, change{key: 'm', mark: old, gone: true})
+	}
+	return warn, ok
+}
+
+// revertMark is revert for a mark. One removed comes back with its letter,
+// unless another window has since given the letter away.
+func (c change) revertMark(r *Record) bool {
+	if c.gone {
+		if slices.ContainsFunc(r.Bookmarks, func(b Bookmark) bool { return b == c.mark || b.Key != "" && b.Key == c.mark.Key }) {
+			return false
+		}
+		r.Bookmarks = append(r.Bookmarks, c.mark)
+		return true
+	}
+	i := slices.Index(r.Bookmarks, c.mark)
+	if i < 0 {
+		return false
+	}
+	r.Bookmarks = slices.Delete(r.Bookmarks, i, i+1)
+	return true
+}
+
+// undoneMark ends undoChange for a mark: done tells whether c was reverted.
+func (a *App) undoneMark(c change, done bool, warn string) {
+	if !done {
+		a.msg = "Not undone: another window changed this mark"
+		return
+	}
+	a.undo = a.undo[:len(a.undo)-1]
+	what := "removed"
+	if c.gone {
+		what = "restored"
+	}
+	a.msg = "Mark " + c.mark.Key + " " + what + warn
 }
 
 // lineOf is the line of glyph i: its box and text.
@@ -282,9 +327,7 @@ func (a *App) removeBookmark() {
 		return
 	}
 	gone := bs[a.panel.at]
-	if warn, ok := a.saveBookmarks(func(bs []Bookmark) []Bookmark {
-		return slices.DeleteFunc(bs, func(b Bookmark) bool { return b == gone })
-	}); ok {
+	if warn, ok := a.unmark(gone); ok {
 		a.msg = "Mark removed: " + a.label(gone) + warn
 	}
 }
