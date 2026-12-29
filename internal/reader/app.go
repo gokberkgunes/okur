@@ -26,6 +26,7 @@ type result struct {
 	text    pdf.Text
 	outline []pdf.Entry
 	err     error
+	shared  bool // the index holds text's Search and Lines too, and counts them
 }
 type cached struct {
 	result result
@@ -38,9 +39,18 @@ type cache struct {
 	limit int
 }
 
-// maxCache is the most the cache may hold, in bytes, unless a window is
-// so big that a fifth of the prefetch needs more.
-const maxCache = 256 << 20
+// maxCache is the most the cache may hold, in bytes, unless what the window
+// shows needs more. minCache is what it may always hold. cacheSlack of it is
+// never planned: it is for what comes that the plan did not count, the text
+// of pages not read yet and tiles begun for an earlier plan.
+const (
+	maxCache   = 256 << 20
+	minCache   = 64 << 20
+	cacheSlack = 32 << 20
+)
+
+// tileBytes is what a tile takes in the cache.
+func tileBytes(t pdf.Tile) int { return 4*int(t.W)*int(t.H) + 128 }
 
 func (c *cache) get(k task) (result, bool) {
 	e := c.items[k]
@@ -59,7 +69,10 @@ func (c *cache) drop(k task) {
 	}
 }
 func (c *cache) add(r result) {
-	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + len(r.text.Search) + 128
+	b := 4*len(r.pixels) + len(r.text.Glyphs)*40 + len(r.text.Links)*48 + 128
+	if !r.shared {
+		b += len(r.text.Search) + 4*len(r.text.Lines)
+	}
 	for _, l := range r.text.Links {
 		b += len(l.URI)
 	}
@@ -69,7 +82,12 @@ func (c *cache) add(r result) {
 	c.drop(r.task)
 	c.items[r.task] = c.lru.PushFront(cached{r, b})
 	c.size += b
-	for c.size > max(64<<20, c.limit) {
+	c.trim()
+}
+
+// trim drops what was used longest ago until the cache is within its limit.
+func (c *cache) trim() {
+	for c.size > max(minCache, c.limit) {
 		e := c.lru.Back()
 		c.drop(e.Value.(cached).result.task)
 	}
@@ -90,10 +108,12 @@ type App struct {
 	refresh                  bool // draw once more: the frame drawn changed what to show
 	cache                    cache
 	render                   *renderer
-	plan                     [6][]task    // visible tiles, their text, near pages, behind, near text, index
-	planned                  map[task]int // each planned task's priority
-	wholePage                int          // pixels of a page prefetched whole
-	ahead                    float64      // how much of the prefetch margins a big window keeps
+	plan                     [6][]task     // visible tiles, their text, near pages, behind, near text, index
+	planned                  map[task]int  // each planned task's priority
+	wanted                   map[task]bool // the tiles and text the frame wants in the cache: true if it shows them
+	wants                    []task        // the same, the most urgent first
+	wantBytes                int           // what they take, but for text not read yet
+	hidden                   bool          // another tab is shown
 	shown, wasShown          map[view]bool
 	shownScroll, shownScale  float64
 	shownRotation            int
@@ -161,7 +181,7 @@ type tabInfo struct {
 }
 
 func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *App {
-	a := &App{store: store, record: record, dirty: true, render: newRenderer(), planned: make(map[task]int), shown: make(map[view]bool), wasShown: make(map[view]bool)}
+	a := &App{store: store, record: record, dirty: true, render: newRenderer(), planned: make(map[task]int), wanted: make(map[task]bool), shown: make(map[view]bool), wasShown: make(map[view]bool)}
 	a.useConfig(cfg)
 	a.hideStatus = !cfg.StatusBar
 	a.dark = cfg.DarkMode
@@ -281,6 +301,9 @@ func (a *App) collect() {
 				continue
 			}
 		case errors.As(r.err, &pageErr):
+			if !a.keeps(r.task) {
+				continue // asked for again when the tab is shown
+			}
 			a.cache.add(r)
 			// A page whose text fails is still asked for the index, which
 			// reads it another way.
@@ -291,10 +314,16 @@ func (a *App) collect() {
 				a.msg = "Worker: " + r.err.Error()
 			}
 		default:
-			a.cache.add(r)
 			if r.task.text {
 				delete(a.found.marks, page) // made without glyphs, if it failed before
 				a.indexPage(page, r.text.Search, r.text.Lines)
+				// The index may have the text from an earlier reply: keep one.
+				if x := &a.index; !x.failed[page] && x.text[page] == r.text.Search {
+					r.text.Search, r.text.Lines, r.shared = x.text[page], x.lines[page], true
+				}
+			}
+			if a.keeps(r.task) {
+				a.cache.add(r)
 			}
 			if a.unseen(r.task) {
 				continue
@@ -310,6 +339,23 @@ func (a *App) collect() {
 // since that frame has another drawn anyway.
 func (a *App) unseen(t task) bool {
 	return a.planned[t] >= aheadPriority && a.panel.kind == noPanel
+}
+
+// keeps reports whether t's result goes to the cache: in a hidden tab only
+// what its last frame showed, so late results do not fill it again.
+func (a *App) keeps(t task) bool { return !a.hidden || a.wanted[t] }
+
+// hide drops all the last frame did not show from the cache and the queue,
+// as another tab is shown. What it did show stays, or still comes, so coming
+// back shows it at once. That frame plans the rest again, the index too.
+func (a *App) hide() {
+	a.hidden = true
+	for t := range a.cache.items {
+		if !a.wanted[t] {
+			a.cache.drop(t)
+		}
+	}
+	a.render.withdraw(func(t task) bool { return a.planned[t] >= aheadPriority })
 }
 
 // pageMsg is the status line's message for a page's failure.
@@ -350,11 +396,28 @@ func (a *App) request(t task, priority int) {
 	a.planned[t] = priority
 	a.plan[priority] = append(a.plan[priority], t)
 }
+
+// want counts t among what the cache is to hold for this frame, once.
+func (a *App) want(t task, shown bool) {
+	was, ok := a.wanted[t]
+	a.wanted[t] = was || shown
+	if ok {
+		return
+	}
+	a.wants = append(a.wants, t)
+	if !t.text {
+		a.wantBytes += tileBytes(t.tile)
+	} else if e := a.cache.items[t]; e != nil {
+		a.wantBytes += e.Value.(cached).bytes
+	}
+}
 func (a *App) beginPlan() {
 	for i := range a.plan {
 		a.plan[i] = a.plan[i][:0]
 	}
 	clear(a.planned)
+	clear(a.wanted)
+	a.wants, a.wantBytes = a.wants[:0], 0
 	a.waiting, a.partial = 0, 0
 	a.wasShown, a.shown = a.shown, a.wasShown
 	clear(a.shown)
@@ -370,22 +433,47 @@ func (a *App) beginPlan() {
 	a.shownScroll, a.shownScale, a.shownRotation, a.shownTone = a.l.scroll, a.l.scale, a.l.rotation, tone
 }
 
-// prefetchPage requests a page the reader is on or may move to. A page of up
-// to a.wholePage pixels is rendered whole, as Zathura does, so J, K, d and
-// Space land on finished pages. Of a larger page only rows [y0, y1) are, the
-// part a move would show.
-func (a *App) prefetchPage(page, y0, y1, priority int) {
+// prefetchPage requests rows [y0, y1) of a page the reader is on or may move
+// to, the part a move would show. A page of up to two and a half screens is
+// then rendered whole, as Zathura does, so J, K, d and Space land on finished
+// pages. It reports false, and stops, at the first tile the cache has no room
+// for.
+func (a *App) prefetchPage(page, y0, y1, priority int) bool {
 	if page < 0 || page >= len(a.l.sizes) {
-		return
+		return true
 	}
 	ox, _, w, h := a.l.frame(page)
-	x0, x1 := -ox, a.l.width-ox
-	if w*h <= a.wholePage {
-		x0, y0, x1, y1 = 0, 0, w, h
+	if 2*w*h > 5*a.l.width*a.l.height {
+		return a.prefetchTiles(a.tilesIn(&a.l, page, -ox, y0, a.l.width-ox, y1), priority)
 	}
-	for _, k := range a.tilesIn(&a.l, page, x0, y0, x1, y1) {
+	return a.prefetchTiles(a.tilesIn(&a.l, page, 0, y0, w, y1), priority) &&
+		a.prefetchTiles(a.tilesIn(&a.l, page, 0, 0, w, h), priority)
+}
+func (a *App) prefetchTiles(tiles []task, priority int) bool {
+	for _, k := range tiles {
+		if _, ok := a.wanted[k]; !ok && a.wantBytes+tileBytes(k.tile) > a.cache.limit-cacheSlack {
+			return false
+		}
+		a.want(k, false)
 		a.request(k, priority)
 	}
+	return true
+}
+
+// prefetch requests what moves would show, the likeliest first, until the
+// cache has no room for more: a screen below the view, half a screen above
+// it, the next page and the previous one.
+func (a *App) prefetch(first, last int) {
+	h := a.l.height
+	for _, rows := range [][2]int{{0, 2 * h}, {-h / 2, 0}} {
+		for i := first; i <= last; i++ {
+			_, oy, _, _ := a.l.frame(i)
+			if !a.prefetchPage(i, rows[0]-oy, rows[1]-oy, 2) {
+				return
+			}
+		}
+	}
+	_ = a.prefetchPage(last+1, 0, h, 2) && a.prefetchPage(first-1, 0, h, 3)
 }
 func (a *App) text(page int) (pdf.Text, bool) {
 	v, ok := a.cache.get(textTask(page))
@@ -416,22 +504,15 @@ func (a *App) drawPages(c canvas, dpi float64) {
 			a.restore(p)
 		}
 	}
-	// The plan asks for the screen and half a screen above it, a screen
-	// below, and the pages either side, a page of up to two and a half
-	// screens whole: at most some 13 screens, which the cache holds, so
-	// prefetched tiles never push out the ones in view. A window too big
-	// for 13 screens in maxCache prefetches less: a 4K window about half.
-	screen := 4 * float64(len(c.pix))
-	a.ahead = max(0.2, min(1, ((maxCache-32<<20)/screen-1.5)/11.5))
-	a.wholePage = int(5 * a.ahead * float64(c.w*h) / 2)
-	a.cache.limit = int(screen*(1.5+11.5*a.ahead)) + 32<<20
 	a.landSmart() // it may scroll too
 	a.showHit()   // it may scroll, which beginPlan must see
 	a.beginPlan()
 	if a.found.show {
+		a.want(textTask(a.found.page), true)
 		a.request(textTask(a.found.page), 0)
 	}
 	if a.smart != nil {
+		a.want(textTask(a.smart.page), true)
 		a.request(textTask(a.smart.page), 0)
 	}
 	if !a.outlined && a.panel.kind == outlinePanel {
@@ -461,13 +542,19 @@ func (a *App) drawPages(c canvas, dpi float64) {
 	}
 	// Then the visible pages, the next page and the previous one, and their text.
 	first, last := a.l.pageAt(0), a.l.pageAt(float64(h-1))
-	for i := first; i <= last; i++ {
-		_, oy, _, _ := a.l.frame(i)
-		a.prefetchPage(i, -int(float64(h)*a.ahead/2)-oy, h+int(float64(h)*a.ahead)-oy, 2)
+	near := []int{last + 1, first - 1}
+	for _, i := range near {
+		if i >= 0 && i < len(a.l.sizes) {
+			a.want(textTask(i), false)
+		}
 	}
-	a.prefetchPage(last+1, 0, max(1, int(float64(h)*a.ahead)), 2)
-	a.prefetchPage(first-1, 0, max(1, int(float64(h)*a.ahead)), 3)
-	for _, i := range []int{last + 1, first - 1} {
+	// The cache holds some thirteen screens, within its bounds, and always
+	// what this frame shows. Only the room left after that is prefetched, so
+	// prefetched tiles never push out the ones in view.
+	screens := 13*4*len(c.pix) + cacheSlack
+	a.cache.limit = max(minCache, min(maxCache, screens), a.wantBytes+cacheSlack)
+	a.prefetch(first, last)
+	for _, i := range near {
 		if i >= 0 && i < len(a.l.sizes) {
 			a.request(textTask(i), 4)
 		}
@@ -477,6 +564,12 @@ func (a *App) drawPages(c canvas, dpi float64) {
 	}
 	a.planIndex(first)
 	a.refind()
+	// What this frame wants was used last, the most urgent at the very last:
+	// the cache drops all else first, now if its limit went down.
+	for _, t := range slices.Backward(a.wants) {
+		a.cache.get(t)
+	}
+	a.cache.trim()
 	if a.workerErr == nil {
 		a.render.plan(slices.Concat(a.plan[:]...))
 	}
@@ -577,6 +670,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 		keys := a.tiles(l, i, 0, c.h, c.w)
 		complete := true
 		for _, k := range keys {
+			a.want(k, true)
 			if !a.cache.has(k) {
 				complete = false
 				a.request(k, 0)
@@ -609,6 +703,7 @@ func (a *App) paintPages(c canvas, l *layout, pane int) {
 				}
 			}
 		}
+		a.want(textTask(i), true)
 		if _, ok := a.text(i); !ok {
 			a.request(textTask(i), 1)
 		}

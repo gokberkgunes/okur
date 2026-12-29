@@ -53,7 +53,7 @@ func TestFold(t *testing.T) {
 
 // searchApp is a window 400 pixels high on pages 800 high, at page 1.
 func searchApp(pages ...string) *App {
-	a := &App{planned: make(map[task]int)}
+	a := &App{planned: make(map[task]int), wanted: make(map[task]bool)}
 	a.useConfig(config.Default())
 	for range pages {
 		a.l.sizes = append(a.l.sizes, pdf.Size{W: 600, H: 800})

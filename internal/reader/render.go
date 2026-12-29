@@ -115,6 +115,13 @@ func (r *renderer) plan(tasks []task) {
 	r.mu.Unlock()
 	r.wait.Broadcast()
 }
+
+// withdraw takes the tasks drop picks out of the queue.
+func (r *renderer) withdraw(drop func(task) bool) {
+	r.mu.Lock()
+	r.queue = slices.DeleteFunc(r.queue, drop)
+	r.mu.Unlock()
+}
 func (r *renderer) finished(t task) bool {
 	for _, d := range r.done {
 		if d.task == t {

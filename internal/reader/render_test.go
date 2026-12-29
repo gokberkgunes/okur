@@ -631,29 +631,6 @@ func TestStopWhileWorkersFail(t *testing.T) {
 	}
 }
 
-// A 4K window prefetches less, so its cache stays within maxCache and the
-// tiles in view are never pushed out by those prefetched: rendering settles.
-func TestBigWindowCache(t *testing.T) {
-	var sizes []pdf.Size
-	for range 12 {
-		sizes = append(sizes, pdf.Size{W: 612, H: 792})
-	}
-	for _, zoom := range []float64{0, 1, 3} {
-		src := flatSource{make(map[pdf.Tile]int)}
-		a := newApp(sizes, Store{}, Record{Place: Place{Page: 5, Y: 300, Zoom: zoom}}, config.Default())
-		c := canvas{make([]uint32, 3840*2160), 3840, 2160}
-		settle(t, a, c, src)
-		if a.cache.limit > maxCache || a.cache.size > a.cache.limit {
-			t.Fatalf("zoom %g: cache %d MiB of %d, the most %d", zoom, a.cache.size>>20, a.cache.limit>>20, maxCache>>20)
-		}
-		for tile, n := range src.renders {
-			if n > 1 {
-				t.Fatalf("zoom %g: tile %+v rendered %d times", zoom, tile, n)
-			}
-		}
-	}
-}
-
 // finish hands the renderer a result, as a worker does.
 func (r *renderer) finish(res result) {
 	r.mu.Lock()

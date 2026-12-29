@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"syscall"
 	"time"
@@ -236,9 +237,20 @@ func (s *session) moved() {
 	s.press = -1
 }
 
+// show shows tab i. The one shown before keeps only what coming back to it
+// shows first.
 func (s *session) show(i int) {
 	s.at = i
 	a := s.tabs[i]
+	for _, t := range s.tabs {
+		if t != a && !t.hidden {
+			t.hide()
+			// Go would keep what it dropped for minutes. In the background,
+			// the frame does not wait.
+			go debug.FreeOSMemory()
+		}
+	}
+	a.hidden = false
 	a.dirty = true
 	if s.win != nil {
 		s.win.Title(filepath.Base(a.path) + " — okur")
@@ -269,6 +281,7 @@ func (s *session) closeTab(i int) {
 		s.err = err
 		return
 	}
+	go debug.FreeOSMemory() // the tab's cache
 	if s.at > i || s.at == len(s.tabs) {
 		s.at--
 	}
