@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -166,12 +167,15 @@ type session struct {
 	cfgPath string
 	cfgSeen time.Time
 	font    *font.Font
-	bars    bars  // where the last frame put the pages and the tab names
-	w       int   // the window's width, last frame
-	press   int   // the tab the left button went down on, or -1
-	onBar   bool  // the pointer is on a bar
-	done    bool  // Q: close every tab and the window
-	err     error // from the last tab's save or the first document: no tab is left to show it
+	bars    bars     // where the last frame put the pages and the tab names
+	w       int      // the window's width, last frame
+	press   int      // the tab the left button went down on, or -1
+	onBar   bool     // the pointer is on a bar
+	done    bool     // Q: close every tab and the window
+	err     error    // from the last tab's save or the first document: no tab is left to show it
+	refuse  func()   // takes no more paths
+	failed  []string // the documents failMsg names
+	failMsg string   // the message about them
 }
 
 // screen is what the loop needs of the window.
@@ -183,15 +187,17 @@ type screen interface {
 
 // opened is a document from paths, loaded unless it is locked.
 type opened struct {
-	d   *Doc
-	err error
+	path string
+	d    *Doc
+	err  error
 }
 
 // Run shows d, then each document that comes from paths in a tab of its
-// own. paths is nil when tabs are off. cfg was read from cfgPath, which Run
+// own. paths is nil when tabs are off; refuse ends them, once the window
+// closes. cfg was read from cfgPath, which Run
 // reads again when it changes; f is its font.
-func Run(win *display.Window, d *Doc, paths <-chan string, cfg config.Config, cfgPath string, f *font.Font) error {
-	s := &session{win: win, wake: win.Wake, clip: win.Paste, open: OpenDoc, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
+func Run(win *display.Window, d *Doc, paths <-chan string, refuse func(), cfg config.Config, cfgPath string, f *font.Font) error {
+	s := &session{win: win, wake: win.Wake, clip: win.Paste, open: OpenDoc, refuse: refuse, cfg: cfg, cfgPath: cfgPath, font: f, press: -1}
 	if info, err := os.Stat(cfgPath); err == nil {
 		s.cfgSeen = info.ModTime()
 	}
@@ -215,6 +221,9 @@ func (s *session) run(win screen, d *Doc, paths <-chan string) error {
 	docs := make(chan opened, 8)
 	s.background(func() { s.openAll(ctx, paths, docs) })
 	err := s.loop(win, docs)
+	if s.refuse != nil {
+		s.refuse() // before the tabs close: a path taken now would be lost
+	}
 	err = errors.Join(err, s.closeAll())
 	cancel()
 	s.finish(docs)
@@ -282,7 +291,7 @@ func (s *session) openAll(ctx context.Context, paths <-chan string, docs chan<- 
 				d = nil
 			}
 			select {
-			case docs <- opened{d, err}:
+			case docs <- opened{p, d, err}:
 				s.wake()
 			case <-ctx.Done():
 				if d != nil {
@@ -328,7 +337,7 @@ func (s *session) arrive(docs <-chan opened) {
 		case o := <-docs:
 			switch {
 			case o.err != nil:
-				s.fail(o.err)
+				s.fail(o.path, o.err)
 			case o.d.client.Locked:
 				s.ask(o.d)
 			default:
@@ -340,14 +349,34 @@ func (s *session) arrive(docs <-chan opened) {
 	}
 }
 
-// fail shows a document's error in the tab shown, or leaves it to Run.
-func (s *session) fail(err error) {
+// fail shows in the tab shown that a document did not open, and why; if
+// others failed before and that still shows, the names of all. Without a tab
+// the error goes to Run, and to the next tab, if one comes.
+func (s *session) fail(path string, err error) {
+	if pe := (*os.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err // it names the path again
+	}
+	name := filepath.Base(path)
+	if !s.failShown() {
+		s.failed = nil
+	}
+	s.failed = append(s.failed, name)
+	s.failMsg = "Not opened: " + strings.Join(s.failed, ", ")
+	if len(s.failed) == 1 {
+		s.failMsg += ": " + err.Error()
+	}
 	if len(s.tabs) == 0 {
-		s.err = err
+		s.err = errors.Join(s.err, fmt.Errorf("%s: %w", name, err))
 		return
 	}
-	s.tabs[s.at].msg = err.Error()
+	s.tabs[s.at].msg = s.failMsg
 	s.tabs[s.at].dirty = true
+}
+
+// failShown is whether the message about failed documents still shows, or
+// waits for a tab to show it.
+func (s *session) failShown() bool {
+	return s.failMsg != "" && (len(s.tabs) == 0 || s.tabs[s.at].msg == s.failMsg)
 }
 
 // paint draws the password box or the tab shown, if it changed and the
@@ -377,8 +406,14 @@ func (s *session) paint(win screen) {
 }
 
 // add shows d, loaded, in a new tab. A document already in a tab shows that
-// tab.
+// tab. A message about documents that failed goes along to the tab shown.
 func (s *session) add(d *Doc) {
+	if s.failShown() {
+		if len(s.tabs) > 0 {
+			s.tabs[s.at].msg = ""
+		}
+		defer func() { s.tabs[s.at].msg = s.failMsg }()
+	}
 	for i, t := range s.tabs {
 		if t.store.file == d.store.file {
 			d.Close()

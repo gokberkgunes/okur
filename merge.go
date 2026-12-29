@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,13 +25,19 @@ func socketPath() string {
 	return filepath.Join(dir, "okur-"+filepath.Base(display)+".sock")
 }
 
-// handOver gives an absolute path to the okur already open, which shows it
-// in a tab. It reports whether that okur took it.
+// handOver gives an absolute path to the okur already open, which opens it
+// in a tab. It reports whether that okur took the path, not whether the
+// document opened: that okur's status line tells.
 func handOver(sock, path string) bool {
 	c, err := net.DialTimeout("unix", sock, time.Second)
 	if err != nil {
 		return false
 	}
+	return give(c, path)
+}
+
+// give sends the path and waits for the ok.
+func give(c net.Conn, path string) bool {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(2 * time.Second))
 	if _, err := io.WriteString(c, path+"\x00"); err != nil {
@@ -40,39 +47,55 @@ func handOver(sock, path string) bool {
 	return err == nil && reply == "ok\n"
 }
 
-// listen takes the paths okurs started later hand over, unless another
-// okur takes them already. The listener's Close removes the socket.
-func listen(sock string) (net.Listener, <-chan string) {
+// listen makes the socket, unless another okur listens already. Okurs started
+// later wait on it until serve answers, or open their own window if this one
+// ends before that. The listener's Close removes the socket.
+func listen(sock string) net.Listener {
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		if c, err := net.Dial("unix", sock); err == nil {
 			c.Close() // another okur listens
-			return nil, nil
+			return nil
 		}
 		os.Remove(sock) // left by an okur that died
 		if l, err = net.Listen("unix", sock); err != nil {
-			return nil, nil
+			return nil
 		}
 	}
+	return l
+}
+
+// serve takes the paths okurs started later hand over.
+func serve(l net.Listener) <-chan string {
 	paths := make(chan string, 16)
+	var mu sync.Mutex // the only sender: a free place stays free until used
 	go func() {
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return // closed
 			}
-			c.SetDeadline(time.Now().Add(2 * time.Second))
-			path, err := bufio.NewReader(io.LimitReader(c, 4097)).ReadString(0)
-			path = strings.TrimSuffix(path, "\x00")
-			if err == nil && filepath.IsAbs(path) {
-				select {
-				case paths <- path:
-					io.WriteString(c, "ok\n")
-				default: // the window is still opening the others
+			// Aside: one that sends nothing does not hold up the others.
+			go func() {
+				defer c.Close()
+				c.SetDeadline(time.Now().Add(2 * time.Second))
+				path, err := bufio.NewReader(io.LimitReader(c, 4097)).ReadString(0)
+				path = strings.TrimSuffix(path, "\x00")
+				if err != nil || !filepath.IsAbs(path) {
+					return
 				}
-			}
-			c.Close()
+				mu.Lock()
+				defer mu.Unlock()
+				if len(paths) == cap(paths) {
+					return // the window is still opening the others
+				}
+				// The ok comes first: it fails if the other okur gave up
+				// waiting, and has its own window by now.
+				if _, err := io.WriteString(c, "ok\n"); err == nil {
+					paths <- path
+				}
+			}()
 		}
 	}()
-	return l, paths
+	return paths
 }

@@ -483,7 +483,9 @@ func TestChangedWhileOpening(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.password("sesame")
-	r.until("the error", func() bool { return r.s.asking == nil && r.s.tabs[0].msg == errChanged.Error() })
+	r.until("the error", func() bool {
+		return r.s.asking == nil && r.s.tabs[0].msg == "Not opened: locked.pdf: "+errChanged.Error()
+	})
 	if n := r.records(); n != 0 { // the first tab saved nothing yet
 		t.Errorf("%d records", n)
 	}
@@ -505,5 +507,64 @@ func TestHashCutShort(t *testing.T) {
 	cancel()
 	if _, err := hashFile(ctx, f, 10); err != context.Canceled {
 		t.Errorf("given up: %v", err)
+	}
+}
+
+// Documents that fail are named together, also when others open between and
+// after them. A key that clears the message starts the names anew.
+func TestFailuresAreNamed(t *testing.T) {
+	dir := writePapers(t, "a.pdf", "b.pdf", "c.pdf")
+	if err := os.WriteFile(filepath.Join(dir, "bad.pdf"), []byte("no pdf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runTabs(t, dir, "a.pdf", hashFile)
+	r.until("the first tab", r.tabs(1))
+	says := func(want string) func() bool {
+		return func() bool { return r.s.tabs[r.s.at].msg == want }
+	}
+	for _, n := range []string{"none.pdf", "b.pdf", "bad.pdf", "c.pdf"} {
+		r.paths <- filepath.Join(dir, n)
+	}
+	r.until("three tabs", r.tabs(3))
+	r.until("both names", says("Not opened: none.pdf, bad.pdf"))
+	r.turn(true, func() {
+		for _, a := range r.s.tabs[:2] {
+			if a.msg != "" {
+				t.Errorf("%s still says %q", a.path, a.msg)
+			}
+		}
+	})
+	r.key(0xff1b)
+	r.paths <- filepath.Join(dir, "none.pdf")
+	r.until("one name", says("Not opened: none.pdf: no such file or directory"))
+	r.paths <- filepath.Join(dir, "a.pdf") // open already
+	r.until("its tab, with the message", func() bool {
+		return r.s.at == 0 && says("Not opened: none.pdf: no such file or directory")()
+	})
+	r.close()
+}
+
+// Without a tab, a failure waits for the next document's.
+func TestFailureWithoutTab(t *testing.T) {
+	s := &session{}
+	s.fail("/x/first.pdf", errChanged)
+	s.fail("/x/none.pdf", &os.PathError{Op: "open", Path: "/x/none.pdf", Err: os.ErrNotExist})
+	if !s.failShown() || s.failMsg != "Not opened: first.pdf, none.pdf" {
+		t.Errorf("message %q", s.failMsg)
+	}
+	if !errors.Is(s.err, errChanged) || !errors.Is(s.err, os.ErrNotExist) {
+		t.Errorf("Run gets %v", s.err)
+	}
+}
+
+// A window that closes takes no more paths, from before its tabs close.
+func TestCloseRefusesPaths(t *testing.T) {
+	r := runTabs(t, writePapers(t, "a.pdf"), "a.pdf", hashFile)
+	r.until("the first tab", r.tabs(1))
+	tabs := -1
+	r.turn(true, func() { r.s.refuse = func() { tabs = len(r.s.tabs) } })
+	r.close()
+	if tabs != 1 {
+		t.Errorf("refused with %d tabs open", tabs)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"okur/internal/config"
 	"okur/internal/display"
 	"okur/internal/font"
@@ -51,7 +52,7 @@ func read(path string, own bool) error {
 	}
 	// With tabs, the okur already open shows the document, and this one
 	// ends. Else this one takes the documents opened later.
-	var paths <-chan string
+	var l net.Listener
 	if sock := socketPath(); cfg.Tabs && sock != "" {
 		if !own {
 			f, err := reader.OpenFile(path)
@@ -63,9 +64,8 @@ func read(path string, own bool) error {
 				return nil
 			}
 		}
-		if l, p := listen(sock); l != nil {
+		if l = listen(sock); l != nil {
 			defer l.Close()
-			paths = p
 		}
 	}
 	// fontconfig takes some 20 ms to start: find the font while the worker
@@ -96,5 +96,12 @@ func read(path string, own bool) error {
 		doc.Close()
 		return ui.err
 	}
-	return reader.Run(win, doc, paths, cfg, cfgPath, ui.font)
+	// Only now does it answer: had it failed above, the okurs waiting for the
+	// answer would open their own windows.
+	var paths <-chan string
+	refuse := func() {}
+	if l != nil {
+		paths, refuse = serve(l), func() { l.Close() }
+	}
+	return reader.Run(win, doc, paths, refuse, cfg, cfgPath, ui.font)
 }

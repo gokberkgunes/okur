@@ -35,6 +35,13 @@ With
 .B tabs = true
 (the default) a PDF opened while okur runs joins its window as a tab, and
 the new okur ends.
+It ends once the open window has taken the PDF, before it has opened there:
+if it cannot be opened, that window's status line names it and says why,
+.IR "Not opened: paper.pdf" ,
+or names each if there are several.
+Closing the window gives up the PDFs still opening.
+If the window does not take the PDF, within two seconds or as 16 others wait
+already, the new okur opens its own.
 Opening a PDF already in a tab shows that tab.
 Once there are two tabs, their names show at the right end of the status
 line, as in dwl's bar:

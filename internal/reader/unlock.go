@@ -70,7 +70,7 @@ func (s *session) answered() {
 			q.wrong, q.typed, q.at, q.dirty = true, "", 0, true
 		default:
 			s.drop()
-			s.fail(err)
+			s.fail(q.d.Path, err)
 		}
 	default:
 	}
