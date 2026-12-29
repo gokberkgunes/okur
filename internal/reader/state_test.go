@@ -1,9 +1,11 @@
 package reader
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"okur/internal/config"
+	"okur/internal/pdf"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -223,5 +225,100 @@ func TestLastTabSaveError(t *testing.T) {
 	s.closeTab(0)
 	if err := s.closeAll(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("last tab: %v", err)
+	}
+}
+
+// The record taken over is the newest that loads and is for the path, however
+// its file is laid out. The others are passed by.
+func TestInheritFindsNewest(t *testing.T) {
+	const path = `/papers/a "ş" <&> b.pdf`
+	record := func(path string, page int) string {
+		b, err := json.Marshal(Record{Version: 1, Path: path, Place: Place{Page: page}, Highlights: []Mark{{ID: "a", Text: "words"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	quoted, _ := json.Marshal(path)
+	reordered := fmt.Sprintf(`{"Place":{"Page":7},"Highlights":[{"ID":"a","Text":"words"}],"Path":%s,"Version":1}`, quoted)
+	for _, c := range []struct {
+		name  string
+		files []string // the oldest first
+		page  int      // 0 is nothing taken over
+	}{
+		{"none", nil, 0},
+		{"other paths", []string{record("/papers/a.pdf", 1), record(path+"x", 2), record("", 3)}, 0},
+		{"newest", []string{record(path, 1), record(path, 2), record("/b.pdf", 3)}, 2},
+		{"reordered", []string{record(path, 1), reordered}, 7},
+		{"indented", []string{record(path, 1), strings.Replace(record(path, 4), `{"Version":1,`, "{\n  \"Version\": 1,\n  ", 1)}, 4},
+		{"lowercase", []string{record(path, 1), strings.Replace(record(path, 5), `"Path"`, `"path"`, 1)}, 5},
+		{"cut short", []string{record(path, 1), record(path, 2)[:len(record(path, 2))-9]}, 1},
+		{"damaged", []string{record(path, 1), "", "null", "[]", `{"Version":1,"Path":3}`, `{"Version":1,"Path":"/pa`}, 1},
+		{"newer okur", []string{record(path, 1), strings.Replace(record(path, 2), `"Version":1`, `"Version":2`, 1)}, 1},
+		{"long path", []string{record(path, 1), record("/"+strings.Repeat("a", 100<<10), 2)}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, data := range c.files {
+				// Named against their age, so that the order read is not it.
+				file := filepath.Join(dir, fmt.Sprintf("%d.json", 9-i))
+				if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+				at := time.Unix(1e9+int64(i), 0)
+				if err := os.Chtimes(file, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := Store{file: filepath.Join(dir, "new.json"), path: path}
+			r, err := s.inherit()
+			if err != nil || r.Place.Page != c.page {
+				t.Fatalf("page %d, want %d: %v", r.Place.Page, c.page, err)
+			}
+			if c.page != 0 && (len(r.Highlights) != 1 || !r.Highlights[0].Moved) {
+				t.Fatalf("highlights %+v", r.Highlights)
+			}
+			if _, err := os.Stat(s.file); (err == nil) != (c.page != 0) {
+				t.Fatalf("the new record: %v", err)
+			}
+		})
+	}
+}
+
+// A record of another path is known by its start: what follows is not read.
+func TestOtherPathReadsTheStart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.json")
+	if err := os.WriteFile(file, []byte(`{"Version":1,"Path":"/a.pdf","Highlights":[not JSON`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !otherPath(file, "/b.pdf") || otherPath(file, "/a.pdf") {
+		t.Fatal("the path was not told from the start")
+	}
+}
+
+// BenchmarkInherit opens a PDF seen for the first time beside the records of
+// 1,000 others, 20 highlights each.
+func BenchmarkInherit(b *testing.B) {
+	dir := b.TempDir()
+	r := Record{Version: 1}
+	for range 20 {
+		r.Highlights = append(r.Highlights, Mark{ID: "a", Text: strings.Repeat("some words ", 12), Quads: make([]pdf.Quad, 3)})
+	}
+	for i := range 1000 {
+		r.Path = fmt.Sprintf("/papers/%d.pdf", i)
+		data, err := json.Marshal(r)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", i)), data, 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	s := Store{file: filepath.Join(dir, "new.json"), path: "/new.pdf"}
+	b.ResetTimer()
+	for range b.N {
+		if _, err := s.inherit(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

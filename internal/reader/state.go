@@ -139,6 +139,9 @@ func (s Store) inherit() (Record, error) {
 		if err != nil || !info.ModTime().After(newest) {
 			continue
 		}
+		if otherPath(file, s.path) {
+			continue
+		}
 		if r, err := (Store{file: file}).load(); err == nil && r.Path == s.path {
 			old, newest = r, info.ModTime()
 		}
@@ -165,6 +168,28 @@ func (s Store) inherit() (Record, error) {
 	}
 	return r, err
 }
+
+// otherPath reports whether the record in file is surely for another path
+// than path. It reads no further than the path, which Save writes before the
+// highlights: decoding all of every record made a new PDF slow to open. A
+// file laid out otherwise is for load to judge.
+func otherPath(file, path string) bool {
+	f, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	d := json.NewDecoder(io.LimitReader(f, 64<<10))
+	for _, want := range []json.Token{json.Delim('{'), "Version", 1.0, "Path"} {
+		if got, err := d.Token(); err != nil || got != want {
+			return false
+		}
+	}
+	got, err := d.Token()
+	saved, ok := got.(string)
+	return err == nil && ok && saved != path
+}
+
 func (s Store) load() (Record, error) {
 	r := Record{Version: 1}
 	f, e := os.Open(s.file)
