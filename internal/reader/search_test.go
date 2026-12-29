@@ -285,7 +285,7 @@ func (a *App) indexGlyphs(page int, gs []pdf.Glyph) {
 // nextHit is the hit a search from hits[from][after] on in dir comes to, or
 // page -1 for none, looking at every page anew; ok is false if a page before
 // it is not indexed.
-func nextHit(hits [][]span, from, after, dir int) (page, at int, ok bool) {
+func nextHit(hits [][]int32, from, after, dir int) (page, at int, ok bool) {
 	n := len(hits)
 	for k := 0; k <= n; k++ {
 		p := ((from+dir*k)%n + n) % n

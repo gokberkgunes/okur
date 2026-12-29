@@ -570,6 +570,7 @@ func (a *App) drawPages(c canvas, dpi float64) {
 		a.cache.get(t)
 	}
 	a.cache.trim()
+	a.dropMarks()
 	if a.workerErr == nil {
 		a.render.plan(slices.Concat(a.plan[:]...))
 	}

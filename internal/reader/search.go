@@ -36,14 +36,12 @@ func (x *index) size(n int) {
 	}
 }
 
-// span is a hit's bytes in its page's indexed text.
-type span struct{ start, end int }
-
 // finder is the current search.
 type finder struct {
 	query, needle string
-	sensitive     bool     // smart case: the query has a capital letter
-	hits          [][]span // by page; nil until the page is indexed
+	sensitive     bool      // smart case: the query has a capital letter
+	hits          [][]int32 // by page, where each hit starts in its text; nil until the page is indexed
+	buf           []int32   // a page's hits while they are found
 	total         int
 	page, at      int // the current hit is hits[page][at]; page is -1 before one is found
 	from, after   int // the next hit is sought from hits[from][after] on
@@ -51,7 +49,7 @@ type finder struct {
 	passed        int            // pages from from on, in dir, known not to hold it
 	waiting       bool           // for pages between from and the next hit to be indexed
 	show          bool           // the current hit is shown once its page's glyphs are here
-	marks         map[int][]Mark // the hits as marks, by page, made when first drawn
+	marks         map[int][]Mark // the hits as marks, for the pages the last frame wanted
 }
 
 func indexTask(page int) task { return task{index: true, tile: pdf.Tile{Page: int32(page)}} }
@@ -212,7 +210,7 @@ func (a *App) find(dir int) {
 	}
 	n := len(a.l.sizes)
 	a.index.size(n)
-	a.found = finder{query: q, needle: q, sensitive: strings.ContainsFunc(q, unicode.IsUpper), hits: make([][]span, n), page: -1, marks: make(map[int][]Mark)}
+	a.found = finder{query: q, needle: q, sensitive: strings.ContainsFunc(q, unicode.IsUpper), hits: make([][]int32, n), page: -1, marks: make(map[int][]Mark)}
 	if !a.found.sensitive {
 		a.found.needle = strings.Map(fold, q)
 	}
@@ -284,17 +282,15 @@ func (a *App) settle() {
 	f.page = -1
 }
 
-// searchPage finds the search's hits on an indexed page.
+// searchPage finds the search's hits on an indexed page. Each is as long as
+// the needle, so its start is enough, and what is kept has no room to spare.
 func (a *App) searchPage(page int) {
 	f := &a.found
 	s := a.index.lower[page]
 	if f.sensitive {
 		s = a.index.text[page]
 	}
-	h := []span{}
-	if len(f.needle) == 1 { // counted at memory speed: the hits fit at once
-		h = make([]span, 0, strings.Count(s, f.needle))
-	}
+	h := f.buf[:0]
 	k := rarest(f.needle)
 	for i := 0; ; {
 		j := indexAt(s[i:], f.needle, k)
@@ -302,10 +298,12 @@ func (a *App) searchPage(page int) {
 			break
 		}
 		i += j
-		h = append(h, span{i, i + len(f.needle)})
+		h = append(h, int32(i)) // pdf.Client.text bounds a page's text
 		i += len(f.needle)
 	}
-	f.hits[page] = h
+	f.buf = h
+	f.hits[page] = make([]int32, len(h)) // not nil, also with no hits
+	copy(f.hits[page], h)
 	f.total += len(h)
 }
 
@@ -343,15 +341,26 @@ func (a *App) onScreen(page int, q pdf.Quad) bool {
 	return true
 }
 
-// hitMarks returns a page's hits as marks, made from its glyphs once.
+// dropMarks drops the hits' marks on pages this frame does not want: they
+// are made again from the glyphs when the page is drawn.
+func (a *App) dropMarks() {
+	for page := range a.found.marks {
+		if _, ok := a.wanted[textTask(page)]; !ok {
+			delete(a.found.marks, page)
+		}
+	}
+}
+
+// hitMarks returns a page's hits as marks, made from its glyphs and kept
+// while frames want the page.
 func (a *App) hitMarks(page int, t pdf.Text) []Mark {
 	f := &a.found
 	if m, ok := f.marks[page]; ok {
 		return m
 	}
 	spans := make([][2]int, len(f.hits[page]))
-	for i, h := range f.hits[page] {
-		spans[i] = [2]int{h.start, h.end}
+	for i, start := range f.hits[page] {
+		spans[i] = [2]int{int(start), int(start) + len(f.needle)}
 	}
 	marks := make([]Mark, len(spans))
 	for i, g := range pdf.Locate(t.Glyphs, spans) {
