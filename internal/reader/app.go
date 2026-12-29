@@ -463,7 +463,8 @@ func (a *App) prefetchTiles(tiles []task, priority int) bool {
 
 // prefetch requests what moves would show, the likeliest first, until the
 // cache has no room for more: a screen below the view, half a screen above
-// it, the next page and the previous one.
+// it, the next page and the previous one. Then the whole screen above, which
+// on tall pages may be the end of the previous page: screen_up shows it.
 func (a *App) prefetch(first, last int) {
 	h := a.l.height
 	for _, rows := range [][2]int{{0, 2 * h}, {-h / 2, 0}} {
@@ -474,7 +475,15 @@ func (a *App) prefetch(first, last int) {
 			}
 		}
 	}
-	_ = a.prefetchPage(last+1, 0, h, 2) && a.prefetchPage(first-1, 0, h, 3)
+	if !a.prefetchPage(last+1, 0, h, 2) || !a.prefetchPage(first-1, 0, h, 3) {
+		return
+	}
+	for i := max(0, first-1); i <= last; i++ {
+		_, oy, _, _ := a.l.frame(i)
+		if !a.prefetchPage(i, -h-oy, -oy, 3) {
+			return
+		}
+	}
 }
 func (a *App) text(page int) (pdf.Text, bool) {
 	v, ok := a.cache.get(textTask(page))
@@ -660,8 +669,24 @@ func (a *App) tiles(l *layout, page, top, bottom, width int) []task {
 	ox, oy, _, _ := l.frame(page)
 	return a.tilesIn(l, page, -ox, top-oy, width-ox, bottom-oy)
 }
+
+// paintBackground fills what no page covers: the gaps between the pages and
+// the room beside, above and below them. Pages fill their own part, with
+// tiles or blank paper; clearing that too took a third of a frame. It comes
+// before all pages, as marks may reach over a page's edge.
+func (a *App) paintBackground(c canvas, l *layout) {
+	color, y := 0xff000000|a.cfg.Background, 0
+	for i := l.pageAt(0); i < len(l.sizes) && y < c.h; i++ {
+		ox, oy, w, h := l.frame(i)
+		c.rect(0, y, c.w, oy-y, color)
+		c.rect(0, oy, ox, h, color)
+		c.rect(ox+w, oy, c.w-ox-w, h, color)
+		y = oy + h
+	}
+	c.rect(0, y, c.w, c.h-y, color)
+}
 func (a *App) paintPages(c canvas, l *layout, pane int) {
-	c.rect(0, 0, c.w, c.h, 0xff000000|a.cfg.Background)
+	a.paintBackground(c, l)
 	// Lines on the pages are in whole screen pixels.
 	px, u := max(1, int(math.Round(l.dpi))), a.uiAt(l.dpi)
 	for i := l.pageAt(0); i < len(l.sizes); i++ {
