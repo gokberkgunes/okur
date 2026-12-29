@@ -122,6 +122,7 @@ type App struct {
 	waiting, partial         int      // main-view pages not yet whole, last frame
 	workerErr                error
 	selection                []Mark
+	hit                      *Mark // the selection's first mark, if a search selected it
 	dragging, moved          bool
 	startPage                int
 	start                    pdf.Point

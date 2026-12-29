@@ -325,6 +325,7 @@ func (a *App) showHit() {
 	}
 	m := marks[f.at]
 	a.selection = []Mark{m}
+	a.hit = &a.selection[0]
 	if q := m.Quads[0]; !a.onScreen(f.page, q) {
 		a.jump(f.page, q.UL.X, q.UL.Y)
 	}

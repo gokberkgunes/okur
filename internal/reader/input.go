@@ -298,23 +298,49 @@ func (a *App) setView(zoom float64, rotation int, x, y float64) {
 	a.l.rebuild(a.l.width, a.l.height, a.l.dpi, zoom, rotation)
 	a.l.anchor(i, p, x, y)
 }
+
+// closeTop closes the top thing only, for Escape: a count or a key sequence
+// begun, the line typed, the list, the reference waited for, the preview,
+// what is selected with the message, and last the search. The search's
+// current hit is a selection too, but goes with the search.
+func (a *App) closeTop() {
+	hit := len(a.selection) > 0 && &a.selection[0] == a.hit
+	switch {
+	case a.prefix != "" || a.digits != "":
+		a.prefix, a.digits = "", ""
+	case a.editing:
+		a.editing = false
+	case a.editingNote:
+		a.editingNote = false
+		if parts := a.record.parts(a.selectedID); len(parts) > 0 {
+			a.note = parts[0].Note // not what was typed
+		}
+	case a.panel.kind != noPanel:
+		a.backOut()
+		a.msg = ""
+	case a.smart != nil:
+		a.smart = nil
+	case a.preview != nil:
+		a.preview = nil
+	case a.selectedID != "" || a.msg != "" || len(a.selection) > 0 && !hit:
+		kept := a.selection
+		a.unselect()
+		if hit {
+			a.selection = kept
+		}
+	default:
+		a.found = finder{}
+		a.selection = nil
+	}
+}
 func (a *App) key(e display.Event) {
 	if a.panel.kind == tabsPanel {
 		a.tabsKey(e)
 		return
 	}
 	k := e.Key
-	if k == 0xff1b {
-		a.backOut()
-		a.selectedID = ""
-		a.prefix = ""
-		a.editingNote = false
-		a.editing = false
-		a.found = finder{}
-		a.preview, a.smart = nil, nil
-		a.selection = nil
-		a.msg = ""
-		a.digits = ""
+	if k == escape {
+		a.closeTop()
 		return
 	}
 	if a.editing || a.editingNote {
