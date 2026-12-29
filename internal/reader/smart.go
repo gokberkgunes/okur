@@ -455,7 +455,7 @@ func (a *App) landSmart() {
 	at := pdf.Point{X: min(q.UL.X, q.LL.X), Y: min(q.UL.Y, q.UR.Y)}
 	if s.preview {
 		a.preview = &pdf.Link{Page: int32(s.page), X: at.X, Y: at.Y}
-		a.previewAbove = s.above
+		a.previewAbove, a.previewBy = s.above, 0
 		return
 	}
 	a.jump(s.page, at.X, at.Y)

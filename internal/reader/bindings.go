@@ -204,6 +204,8 @@ func (a *App) normalKey(e display.Event) {
 	case "first_page", "last_page", "numbered_page":
 		if numbered {
 			a.goPage(count - 1)
+		} else if action == "numbered_page" && a.preview != nil {
+			a.goPreview()
 		} else if action == "first_page" {
 			a.goPage(0)
 		} else if action == "last_page" {

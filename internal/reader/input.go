@@ -98,12 +98,16 @@ func browse(uri string) error {
 	return nil
 }
 
+// inPreview reports whether the pointer is on the preview, or below it.
+func (a *App) inPreview() bool {
+	return a.preview != nil && a.my >= float64(a.l.height)/2
+}
+
 // pointAt finds the link under the pointer and shapes the cursor: a hand on
 // a link, a cross while selecting a box.
 func (a *App) pointAt() {
 	a.hover = nil
-	inPreview := a.preview != nil && a.my >= float64(a.l.height)/2
-	if !a.dragging && !inPreview && a.panel.kind == noPanel && a.my < float64(a.l.height) {
+	if !a.dragging && !a.inPreview() && a.panel.kind == noPanel && a.my < float64(a.l.height) {
 		page := a.l.pageAt(a.my)
 		a.hover = a.linkAt(page, a.l.point(page, a.mx, a.my))
 	}
@@ -245,7 +249,7 @@ func (a *App) handle(e display.Event) {
 			}
 		case a.right && l != nil && l.Page >= 0:
 			a.smart = nil
-			a.preview, a.previewAbove = l, false // where the link goes, in the lower half
+			a.preview, a.previewAbove, a.previewBy = l, false, 0 // where the link goes, in the lower half
 		case a.right && l != nil:
 			a.msg = l.URI
 		case a.right && len(a.selection) > 0:
@@ -272,6 +276,10 @@ func (a *App) handle(e display.Event) {
 				factor = 1 / factor
 			}
 			a.setView(a.l.scale/a.l.dpi*factor, a.rotation, a.mx, a.my)
+		} else if a.inPreview() {
+			if e.Key != 1 && e.Mods&2 == 0 {
+				a.previewBy += e.X * 3 / a.l.scale
+			}
 		} else {
 			if e.Key == 1 || e.Mods&2 != 0 {
 				a.l.pan += e.X * 3

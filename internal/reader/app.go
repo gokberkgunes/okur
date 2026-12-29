@@ -151,6 +151,7 @@ type App struct {
 	undo                     []change   // highlight and mark changes, the last last
 	smart                    *smartJump // a reference followed, until its page's glyphs are in
 	previewAbove             bool       // the preview's target is a caption: show what is above it
+	previewBy                float64    // how far down the preview was scrolled, in points
 	editingNote              bool
 	query                    string
 	editing                  bool
@@ -546,19 +547,15 @@ func (a *App) drawPages(c canvas, dpi float64) {
 		a.paintPanel(body, u)
 	} else if a.preview != nil {
 		start, head := h/2, u.bar
-		ph := h - start - head
-		if ph > 0 {
-			pane := canvas{c.pix[(start+head)*c.w : c.w*h], c.w, ph}
-			l := a.l.pane(ph)
+		if l := a.previewPane(); l.height > 0 {
+			pane := canvas{c.pix[(start+head)*c.w : c.w*h], c.w, l.height}
 			dest := int(a.preview.Page)
-			y := 12.0
-			if a.previewAbove {
-				y = math.Round(0.8 * float64(ph))
+			if a.previewBy != 0 {
+				dest = l.pageAt(float64(l.height) / 2)
 			}
-			l.anchor(dest, pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(c.w)/2, y)
 			a.paintPages(pane, &l, 1)
 			c.rect(0, start, c.w, head, 0xff000000|a.cfg.Bar)
-			c.text(u, fmt.Sprintf("reference: page %d, esc closes", dest+1), 2*u.pad, start+barPad, 0xff000000|a.cfg.Text)
+			c.text(u, fmt.Sprintf("reference: page %d, return goes there, esc closes", dest+1), 2*u.pad, start+barPad, 0xff000000|a.cfg.Text)
 		}
 	}
 	// Then the visible pages, the next page and the previous one, and their text.
@@ -595,6 +592,35 @@ func (a *App) drawPages(c canvas, dpi float64) {
 	if a.workerErr == nil {
 		a.render.plan(slices.Concat(a.plan[:]...))
 	}
+}
+
+// previewPane is the layout of the preview, in the lower half under its bar:
+// at its target, or as far from there as it was scrolled.
+func (a *App) previewPane() layout {
+	l := a.l.pane(a.l.height - a.l.height/2 - a.uiAt(a.l.dpi).bar)
+	y := 12.0
+	if a.previewAbove {
+		y = math.Round(0.8 * float64(l.height))
+	}
+	l.anchor(int(a.preview.Page), pdf.Point{X: a.preview.X, Y: a.preview.Y}, float64(l.width)/2, y)
+	if a.previewBy != 0 {
+		from := l.scroll
+		l.scroll += a.previewBy * l.scale
+		l.clamp()
+		a.previewBy = (l.scroll - from) / l.scale // no further than the paper's ends
+	}
+	return l
+}
+
+// goPreview goes to what the preview shows, its top at the window's top, and
+// keeps the way back.
+func (a *App) goPreview() {
+	l := a.previewPane()
+	a.history = append(a.history, a.l.place(a.zoom))
+	a.future = nil
+	a.l.scroll, a.l.pan = l.scroll, l.pan
+	a.l.clamp()
+	a.preview, a.smart = nil, nil
 }
 
 // columnWidth splits a page w pixels wide into equal columns no wider than pdf.MaxTileWidth.
