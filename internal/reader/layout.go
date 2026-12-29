@@ -13,7 +13,12 @@ type layout struct {
 	tops                    []float64
 	scale, pan, scroll, dpi float64
 	rotation, width, height int
+	fit                     int // the page fitPage fits
 }
+
+// fitPage is the zoom that fits a page whole in the window, whatever its
+// size, as zoom 0 fits the width.
+const fitPage = -1
 
 func (l *layout) dimensions(page int) (float64, float64) {
 	s := l.sizes[page]
@@ -26,8 +31,13 @@ func (l *layout) rebuild(w, h int, dpi, zoom float64, rotation int) {
 	l.width, l.height, l.dpi, l.rotation = w, h, dpi, rotation
 	pw, _ := l.dimensions(0)
 	l.scale = zoom * dpi
-	if zoom == 0 {
-		l.scale = max(1, float64(w)-math.Round(24*dpi)) / pw
+	room := max(1, float64(w)-math.Round(24*dpi))
+	switch zoom {
+	case 0:
+		l.scale = room / pw
+	case fitPage:
+		pw, ph := l.dimensions(max(0, min(l.fit, len(l.sizes)-1)))
+		l.scale = min(room/pw, float64(h)/ph)
 	}
 	l.scale = max(0.001, min(32, l.scale))
 	if n := len(l.sizes) + 1; cap(l.tops) < n {

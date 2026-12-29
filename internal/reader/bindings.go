@@ -2,7 +2,6 @@ package reader
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -124,6 +123,7 @@ func (a *App) visit(from, to *[]Place) {
 	p := (*from)[last]
 	*from = (*from)[:last]
 	a.zoom, a.rotation = p.Zoom, p.Rotation
+	a.l.fit = p.Page
 	a.l.rebuild(a.l.width, a.l.height, a.l.dpi, a.zoom, a.rotation)
 	a.restore(p)
 	a.preview, a.smart = nil, nil
@@ -227,9 +227,7 @@ func (a *App) normalKey(e display.Event) {
 	case "fit_width":
 		a.setView(0, a.rotation, float64(a.l.width)/2, 0)
 	case "fit_page":
-		w, h := a.l.dimensions(page)
-		scale := math.Min(max(1, float64(a.l.width)-math.Round(24*a.l.dpi))/w, screen/h)
-		a.setView(scale/a.l.dpi, a.rotation, float64(a.l.width)/2, 0)
+		a.setView(fitPage, a.rotation, float64(a.l.width)/2, 0)
 		a.l.scroll = a.l.tops[page]
 		a.l.pan = 0
 	case "rotate":

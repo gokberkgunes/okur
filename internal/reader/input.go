@@ -291,10 +291,11 @@ func (a *App) handle(e display.Event) {
 func (a *App) setView(zoom float64, rotation int, x, y float64) {
 	i := a.l.pageAt(y)
 	p := a.l.point(i, x, y)
-	if zoom != 0 {
+	if zoom > 0 {
 		zoom = max(.05, min(16, zoom))
 	}
 	a.zoom, a.rotation = zoom, rotation
+	a.l.fit = i
 	a.l.rebuild(a.l.width, a.l.height, a.l.dpi, zoom, rotation)
 	a.l.anchor(i, p, x, y)
 }

@@ -191,7 +191,7 @@ func newApp(pages []pdf.Size, store Store, record Record, cfg config.Config) *Ap
 	a.l.sizes = pages
 	a.zoom = record.Place.Zoom
 	a.rotation = record.Place.Rotation
-	if a.zoom < 0 || a.zoom > 32 || math.IsNaN(a.zoom) {
+	if a.zoom < 0 && a.zoom != fitPage || a.zoom > 32 || math.IsNaN(a.zoom) {
 		a.zoom = 0
 	}
 	a.rotation = (a.rotation%4 + 4) % 4
@@ -518,6 +518,7 @@ func (a *App) drawPages(c canvas, dpi float64) {
 		if a.ready {
 			p = a.l.place(a.zoom)
 		}
+		a.l.fit = p.Page
 		a.l.rebuild(c.w, h, dpi, a.zoom, a.rotation)
 		a.ready = true
 		if p.Zoom != 0 || p.X != 0 || p.Y != 0 || p.Page != 0 {
