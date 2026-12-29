@@ -10,6 +10,7 @@
 #include <linux/landlock.h>
 #include <linux/seccomp.h>
 #include <stddef.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -32,11 +33,26 @@
 #define THREAD_FLAGS                                                           \
   (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD)
 // A launcher may have supplied non-CLOEXEC descriptors, including
-// WAYLAND_SOCKET. The parent retains them. Only the explicitly remapped PDF and
-// pipes reach exec.
+// WAYLAND_SOCKET. The parent retains them. Only the explicitly remapped PDF,
+// tile memory and pipes reach exec.
 int mark_close_on_exec(void) {
   return syscall(SYS_close_range, 3, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0 ? errno
                                                                         : 0;
+}
+// shared_memory returns memory to share with a worker, or -1. Its size is
+// sealed: a worker that could shrink it would crash the window as it reads.
+int shared_memory(size_t size) {
+  int fd = memfd_create("okur-tile", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0)
+    return -1;
+  if (ftruncate(fd, size) < 0 ||
+      fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0) {
+    int err = errno;
+    close(fd);
+    errno = err;
+    return -1;
+  }
+  return fd;
 }
 int confine(void) {
   struct rlimit limit;

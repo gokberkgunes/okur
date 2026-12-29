@@ -1,5 +1,6 @@
 #ifndef OKUR_PDF_H
 #define OKUR_PDF_H
+#include <stddef.h>
 #include <stdint.h>
 typedef struct {
   float x, y;
@@ -42,6 +43,7 @@ typedef struct {
 } outline_info;
 int confine(void);
 int mark_close_on_exec(void);
+int shared_memory(size_t size);
 int pdf_start(int fd);
 int pdf_unlock(const char *password);
 int pdf_size(int page, float *w, float *h);

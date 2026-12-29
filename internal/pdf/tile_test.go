@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -100,5 +103,103 @@ func TestTileAfterFailure(t *testing.T) {
 	}
 	if want, err = tilePDF(t).Render(large); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("the failed tile drawn again differs: %v", err)
+	}
+}
+
+// A worker could shrink memory that is not sealed, and the window's process
+// would die reading past its end.
+func TestSharedMemoryIsSealed(t *testing.T) {
+	f, err := sharedMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, size := range []int64{0, tileBytes - 1, tileBytes + 1} {
+		if err := f.Truncate(size); !errors.Is(err, syscall.EPERM) {
+			t.Errorf("resized to %d: %v", size, err)
+		}
+	}
+	if st, err := f.Stat(); err != nil || st.Size() != tileBytes {
+		t.Fatalf("size %d: %v", st.Size(), err)
+	}
+}
+
+// A tile returned is a copy: neither the next tile nor the worker's end
+// changes it.
+func TestTilesAreCopies(t *testing.T) {
+	c := tilePDF(t)
+	first, err := c.Render(Tile{Scale: 1, W: 160, H: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := slices.Clone(first)
+	second, err := c.Render(Tile{Scale: 1, X: 5000, W: 160, H: 120})
+	if err != nil || slices.Equal(first, second) {
+		t.Fatalf("the second tile is the first: %v", err)
+	}
+	c.Close()
+	if !slices.Equal(first, was) {
+		t.Fatal("a tile changed after it was returned")
+	}
+	if px, err := c.Render(Tile{Scale: 1, W: 160, H: 120}); err == nil || px != nil {
+		t.Fatalf("%d pixels from a closed worker: %v", len(px), err)
+	}
+}
+
+// The tile memory is mapped while its worker lives, and no longer: not after
+// Close, nor after a document that does not open. The worker keeps no
+// descriptor of it.
+func TestSharedMemoryGoes(t *testing.T) {
+	mapped := func() int {
+		t.Helper()
+		maps, err := os.ReadFile("/proc/self/maps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(maps), "okur-tile")
+	}
+	before := mapped()
+	c := tilePDF(t)
+	if n := mapped() - before; n != 1 {
+		t.Fatalf("%d mappings for a worker", n)
+	}
+	fds, err := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", c.cmd.Process.Pid))
+	if err != nil || len(fds) == 0 {
+		t.Fatalf("the worker's descriptors: %v, %v", fds, err)
+	}
+	for _, fd := range fds {
+		if to, _ := os.Readlink(fd); strings.Contains(to, "okur-tile") {
+			t.Errorf("the worker still holds %s", to)
+		}
+	}
+	c.Close()
+	broken := filepath.Join(t.TempDir(), "broken.pdf")
+	if err := os.WriteFile(broken, []byte("not a PDF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := Open(context.Background(), f); err == nil {
+		t.Fatal("opened a file that is no PDF")
+	}
+	if n := mapped() - before; n != 0 {
+		t.Fatalf("%d mappings left", n)
+	}
+}
+
+// BenchmarkEmptyTile is what a tile costs besides its drawing: a strip of a
+// laptop window with nothing on it.
+func BenchmarkEmptyTile(b *testing.B) {
+	c := tilePDF(b)
+	tile := Tile{Scale: 1, X: 5000, W: 1056, H: TileHeight}
+	b.SetBytes(4 * int64(tile.W) * int64(tile.H))
+	b.ResetTimer()
+	for range b.N {
+		if _, err := c.Render(tile); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

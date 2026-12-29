@@ -86,6 +86,10 @@ const (
 )
 const maxPages = 100000
 
+// tileBytes is the size of the largest tile, and of the memory a worker
+// shares with the window's process to hand its tiles over.
+const tileBytes = 4 * MaxTileWidth * TileHeight
+
 // Tile is a region of a page at a scale. Dark tiles have their lightness
 // turned around and run from Paper (black) to Ink (white), both 0xRRGGBB.
 type Tile struct {
@@ -170,6 +174,14 @@ func Worker() error {
 		out.Flush()
 		return err
 	}
+	pixels, err := syscall.Mmap(4, 0, tileBytes, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		err = fmt.Errorf("map the tile memory: %w", err)
+		status(out, err)
+		out.Flush()
+		return err
+	}
+	syscall.Close(4)
 	n := int(C.pdf_start(3))
 	// A document with a password waits for it. Each try gets the same
 	// answer as the start: still locked, or the pages.
@@ -199,7 +211,6 @@ func Worker() error {
 		n = int(C.pdf_unlock((*C.char)(unsafe.Pointer(&password[0]))))
 		clear(password)
 	}
-	var err error
 	if n < 0 {
 		err = nativeError()
 	} else if n == 0 || n > maxPages {
@@ -234,9 +245,9 @@ func Worker() error {
 	if err = binary.Write(out, le, sizes); err != nil {
 		return err
 	}
-	// Every tile is drawn into the same bytes: pdf_tile clears them first, and
-	// out has taken them before the next request is read.
-	pixels := make([]byte, 4*MaxTileWidth*TileHeight)
+	// Every tile is drawn into the same bytes, which the window's process sees
+	// too: pdf_tile clears them first, and the client has copied them before it
+	// sends the next request.
 	for {
 		if err = out.Flush(); err != nil {
 			return err
@@ -259,8 +270,8 @@ func Worker() error {
 			rc := C.pdf_tile(C.int(q.Page), C.float(q.Scale), C.int(q.Rotation), C.int(q.X), C.int(q.Y), C.int(q.W), C.int(q.H), C.int(q.Dark), C.uint(q.Ink), C.uint(q.Paper), (*C.uchar)(unsafe.Pointer(&data[0])))
 			if rc < 0 {
 				err = status(out, nativeError())
-			} else if err = status(out, nil); err == nil {
-				_, err = out.Write(data)
+			} else {
+				err = status(out, nil)
 			}
 		case 2, 3:
 			err = writeText(out, int(q.Page), q.Op == 3)
@@ -353,6 +364,16 @@ type Client struct {
 	cmd    *exec.Cmd
 	in     io.WriteCloser
 	out    *bufio.Reader
+	pixels []byte // shared with the worker, which may write to it at any time
+}
+
+// sharedMemory is where one worker leaves its tiles. Its size is fixed.
+func sharedMemory() (*os.File, error) {
+	fd, err := C.shared_memory(tileBytes)
+	if fd < 0 {
+		return nil, fmt.Errorf("share memory with the PDF worker: %w", err)
+	}
+	return os.NewFile(uintptr(fd), "okur-tile"), nil
 }
 
 // Open starts a worker on f. The end of ctx kills the worker, during Open or
@@ -372,8 +393,13 @@ func Open(ctx context.Context, f *os.File) (*Client, error) {
 		return nil, err
 	}
 	defer own.Close()
+	shared, err := sharedMemory()
+	if err != nil {
+		return nil, err
+	}
+	defer shared.Close()
 	cmd := exec.CommandContext(ctx, exe, "--worker")
-	cmd.ExtraFiles = []*os.File{own}
+	cmd.ExtraFiles = []*os.File{own, shared}
 	cmd.Env = []string{"GOMAXPROCS=1", "GODEBUG=asyncpreemptoff=1", "LC_ALL=C"}
 	// os/exec supplies /dev/null for stderr, so only the bounded protocol reaches the UI.
 	in, err := cmd.StdinPipe()
@@ -385,12 +411,18 @@ func Open(ctx context.Context, f *os.File) (*Client, error) {
 		in.Close()
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
+	pixels, err := syscall.Mmap(int(shared.Fd()), 0, tileBytes, syscall.PROT_READ, syscall.MAP_SHARED)
+	if err == nil {
+		if err = cmd.Start(); err != nil {
+			syscall.Munmap(pixels)
+		}
+	}
+	if err != nil {
 		in.Close()
 		output.Close()
 		return nil, err
 	}
-	c := &Client{cmd: cmd, in: in, out: bufio.NewReader(output)}
+	c := &Client{cmd: cmd, in: in, out: bufio.NewReader(output), pixels: pixels}
 	if err = c.within(answerLimit, c.header); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("open PDF: %w", err)
@@ -476,8 +508,16 @@ func (c *Client) Unlock(password string) error {
 // from any goroutine, unlike Close.
 func (c *Client) Kill() { c.cmd.Process.Kill() }
 
-// Close kills the worker and waits for its end.
-func (c *Client) Close() { c.cmd.Process.Kill(); c.in.Close(); c.cmd.Wait() }
+// Close kills the worker and waits for its end. No call may be under way.
+func (c *Client) Close() {
+	c.cmd.Process.Kill()
+	c.in.Close()
+	c.cmd.Wait()
+	if c.pixels != nil {
+		syscall.Munmap(c.pixels)
+		c.pixels = nil
+	}
+}
 func (c *Client) send(q request) error {
 	if e := binary.Write(c.in, le, q); e != nil {
 		return e
@@ -488,7 +528,8 @@ func (c *Client) send(q request) error {
 // Render returns a tile's pixels row by row, each 0xffRRGGBB: Wayland's
 // XRGB8888, so the window copies them as they are. The worker renders B, G,
 // R, A bytes with A at 255, which read as these words on the little-endian
-// machines the sandbox supports.
+// machines the sandbox supports. They come through memory shared with the
+// worker, and are copied out of it: what is returned is the caller's own.
 func (c *Client) Render(t Tile) ([]uint32, error) {
 	if !t.valid() {
 		return nil, errors.New("invalid tile")
@@ -498,9 +539,8 @@ func (c *Client) Render(t Tile) ([]uint32, error) {
 		if e := c.send(request{1, t}); e != nil {
 			return e
 		}
-		px = make([]uint32, t.W*t.H)
-		_, e := io.ReadFull(c.out, unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), 4*len(px)))
-		return e
+		px = append(px, unsafe.Slice((*uint32)(unsafe.Pointer(&c.pixels[0])), t.W*t.H)...)
+		return nil
 	})
 	if e != nil {
 		return nil, e
