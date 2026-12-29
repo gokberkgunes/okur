@@ -28,6 +28,14 @@ typedef struct {
   uint32_t *pixels;
   int w, h, busy;
 } buffer;
+// A display, and whether the window is on it.
+typedef struct output {
+  struct wl_output *wl;
+  struct output *next;
+  window *w;
+  uint32_t name;
+  int scale, entered;
+} output;
 struct window {
   struct wl_display *display;
   struct wl_registry *registry;
@@ -73,6 +81,7 @@ struct window {
   long long repeat_at;
   double mx, my;
   buffer buffers[2], arrow, *back;
+  output *outputs;
 };
 static char error[180];
 const char *window_error(void) { return error; }
@@ -167,8 +176,78 @@ static void decorated(void *d, struct zxdg_toplevel_decoration_v1 *t,
                       uint32_t mode) {}
 static const struct zxdg_toplevel_decoration_v1_listener decoration_events = {
     .configure = decorated};
-static void enter_surface(void *d, struct wl_surface *s, struct wl_output *o) {}
-// Without fractional scaling, the compositor asks for a whole scale.
+// Before version 6 of the surface, and without fractional scaling, no one
+// tells the window its scale: it takes the largest of the displays it is on,
+// and keeps the last one while it is on none. Below version 3 a surface cannot
+// set a scale.
+static void output_scale(window *w) {
+  int scale = 0;
+  for (output *o = w->outputs; o; o = o->next)
+    if (o->entered && o->scale > scale)
+      scale = o->scale;
+  if (!scale || w->fraction || scale * 120 == w->scale)
+    return;
+  int version = wl_surface_get_version(w->surface);
+  if (version < 3 || version >= 6)
+    return;
+  w->scale = scale * 120;
+  input(1, 0, 0, 0, 0, 0);
+}
+static void on_output(window *w, struct wl_output *wl, int entered) {
+  for (output *o = w->outputs; o; o = o->next)
+    if (o->wl == wl)
+      o->entered = entered;
+  output_scale(w);
+}
+static void enter_surface(void *d, struct wl_surface *s, struct wl_output *o) {
+  on_output(d, o, 1);
+}
+static void leave_surface(void *d, struct wl_surface *s, struct wl_output *o) {
+  on_output(d, o, 0);
+}
+static void geometry(void *d, struct wl_output *wl, int32_t x, int32_t y,
+                     int32_t w, int32_t h, int32_t subpixel, const char *make,
+                     const char *model, int32_t transform) {}
+static void mode(void *d, struct wl_output *wl, uint32_t flags, int32_t w,
+                 int32_t h, int32_t refresh) {}
+static void output_done(void *d, struct wl_output *wl) {}
+static void output_scaled(void *d, struct wl_output *wl, int32_t scale) {
+  output *o = d;
+  if (scale >= 1 && scale <= 8) {
+    o->scale = scale;
+    output_scale(o->w);
+  }
+}
+static const struct wl_output_listener output_events = {
+    .geometry = geometry,
+    .mode = mode,
+    .done = output_done,
+    .scale = output_scaled};
+static void add_output(window *w, uint32_t name, uint32_t version) {
+  output *o = calloc(1, sizeof(*o));
+  if (!o)
+    return;
+  // Version 3 has the scale and the release; 4 adds only names.
+  o->wl = wl_registry_bind(w->registry, name, &wl_output_interface,
+                           version < 3 ? version : 3);
+  o->w = w;
+  o->name = name;
+  o->scale = 1;
+  o->next = w->outputs;
+  w->outputs = o;
+  wl_output_add_listener(o->wl, &output_events, o);
+}
+// drop_output unlinks and frees the display at p.
+static void drop_output(output **p) {
+  output *o = *p;
+  *p = o->next;
+  if (wl_output_get_version(o->wl) >= 3)
+    wl_output_release(o->wl);
+  else
+    wl_output_destroy(o->wl);
+  free(o);
+}
+// From version 6 of the surface, the compositor asks for a whole scale.
 static void preferred_scale(void *d, struct wl_surface *s, int32_t scale) {
   window *w = d;
   if (!w->fraction && scale >= 1 && scale <= 8 && scale * 120 != w->scale) {
@@ -179,7 +258,7 @@ static void preferred_scale(void *d, struct wl_surface *s, int32_t scale) {
 static void transform(void *d, struct wl_surface *s, uint32_t t) {}
 static const struct wl_surface_listener surface_events = {
     .enter = enter_surface,
-    .leave = enter_surface,
+    .leave = leave_surface,
     .preferred_buffer_scale = preferred_scale,
     .preferred_buffer_transform = transform};
 // With it, the scale comes in 120ths: 180 is 1.5.
@@ -419,8 +498,18 @@ static void registry(void *d, struct wl_registry *r, uint32_t name,
     w->seat = wl_registry_bind(r, name, &wl_seat_interface, v < 10 ? v : 10);
     wl_seat_add_listener(w->seat, &seat_events, w);
   }
+  if (!strcmp(iface, "wl_output"))
+    add_output(w, name, v);
 }
-static void removed(void *d, struct wl_registry *r, uint32_t n) {}
+static void removed(void *d, struct wl_registry *r, uint32_t n) {
+  window *w = d;
+  for (output **p = &w->outputs; *p; p = &(*p)->next)
+    if ((*p)->name == n) {
+      drop_output(p);
+      output_scale(w);
+      return;
+    }
+}
 static const struct wl_registry_listener registry_events = {
     .global = registry, .global_remove = removed};
 static int text_mime(const char *mime) {
@@ -833,6 +922,8 @@ void window_close(window *w) {
     wp_viewporter_destroy(w->viewporter);
   if (w->surface)
     wl_surface_destroy(w->surface);
+  while (w->outputs)
+    drop_output(&w->outputs);
   if (w->shell)
     xdg_wm_base_destroy(w->shell);
   if (w->shm)
